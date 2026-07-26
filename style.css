@@ -794,6 +794,43 @@ section::before {
   font-family: var(--mono);
 }
 
+/* ---------- Expanded face profile ---------- */
+.face-profile-panel {
+  margin-top: 28px;
+  padding: 28px;
+  border: 1px solid var(--line-hair);
+  background: var(--panel);
+}
+.profile-summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 22px; }
+.profile-pill {
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  color: var(--white-dim);
+  font: 10px var(--mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.profile-pill strong { color: var(--white); font-weight: 500; }
+.profile-inspect-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+.profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line-hair); border: 1px solid var(--line-hair); }
+.profile-item { min-height: 94px; padding: 18px; background: var(--panel); }
+.profile-item-label { color: var(--grey-dim); font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.profile-item-value { margin-top: 9px; color: var(--white); font: 18px var(--mono); }
+.profile-rating { margin-left: 6px; color: #7ce3d4; font-size: 13px; white-space: nowrap; }
+.profile-rating small { color: var(--grey); font-size: 10px; }
+.metric-hover { cursor: crosshair; transition: background .2s ease, border-color .2s ease; }
+.metric-hover:hover, .metric-hover:focus { outline: none; background: var(--panel-hover); box-shadow: inset 2px 0 0 #7ce3d4; }
+.profile-item-detail { margin-top: 5px; color: var(--grey); font: 11px/1.5 var(--mono); }
+.profile-hover-card { position: sticky; top: 104px; padding: 14px; border: 1px solid var(--line-strong); background: var(--panel-hover); }
+.hover-card-kicker { color: var(--grey); font: 10px var(--mono); letter-spacing: .12em; }
+.hover-card-stage { position: relative; margin: 12px 0; overflow: hidden; background: #111; aspect-ratio: 4 / 3; }
+.hover-card-stage img, .hover-card-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.hover-card-stage canvas { pointer-events: none; }
+.hover-card-title { color: var(--white); font: 14px var(--display); }
+.hover-card-copy { margin-top: 6px; color: var(--grey); font: 11px/1.6 var(--mono); }
+.hover-card-legend { margin-top: 12px; color: #7ce3d4; font: 10px/1.6 var(--mono); white-space: pre-line; }
+.measurement-note { margin-top: 18px; color: var(--grey); font: 11px/1.7 var(--mono); }
+
 /* ---------- Rating badge ---------- */
 
 .rating-badge {
@@ -1106,6 +1143,10 @@ footer .wrap {
   .potential-arrow { transform: rotate(90deg); justify-self: center; }
   .guide-grid { grid-template-columns: 1fr; }
   .tips-grid { grid-template-columns: 1fr; }
+  .profile-inspect-layout { grid-template-columns: 1fr; }
+  .profile-hover-card { position: static; }
+  .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .face-profile-panel { padding: 20px 14px; }
   .stat-row { grid-template-columns: 1fr 1fr; }
   .guide-layout { grid-template-columns: 1fr; }
   .guide-nav { position: static; }

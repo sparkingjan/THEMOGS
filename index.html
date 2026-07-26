@@ -280,6 +280,31 @@
         <!-- Populated by JS -->
       </div>
 
+      <!-- Expanded face profile -->
+      <div class="face-profile-panel corner-frame">
+        <div class="section-head">
+          <h2>Full Face Profile</h2>
+          <div class="desc">Measured from the visible landmarks in this photo · values are descriptive, not a diagnosis</div>
+        </div>
+        <div class="profile-summary" id="profile-summary"></div>
+        <div class="profile-inspect-layout">
+          <div class="profile-grid" id="profile-grid">
+            <!-- Populated by JS -->
+          </div>
+          <aside class="profile-hover-card" id="profile-hover-card" aria-live="polite">
+            <div class="hover-card-kicker">HOVER INSPECTOR</div>
+            <div class="hover-card-stage">
+              <img id="hover-card-img" alt="Highlighted facial measurement preview">
+              <canvas id="hover-card-canvas"></canvas>
+            </div>
+            <div class="hover-card-title" id="hover-card-title">Hover a check</div>
+            <div class="hover-card-copy" id="hover-card-copy">The highlighted area and its measurement explanation will appear here.</div>
+            <div class="hover-card-legend" id="hover-card-legend"></div>
+          </aside>
+        </div>
+        <div class="measurement-note" id="measurement-note"></div>
+      </div>
+
       <div class="line-h" style="margin:48px 0 40px"></div>
 
       <!-- Quick Tips -->

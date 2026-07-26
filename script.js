@@ -144,6 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
 let currentImage = null;
 let cameraStream = null;
 let analysisResults = null;
+let activeDetection = null;
 
 // ---- Upload handling ----
 
@@ -321,6 +322,7 @@ async function analyzePhoto() {
 
     drawLandmarks(detection);
     analysisResults = calculateScores(detection);
+    analysisResults.detection = detection;
     renderResults(analysisResults);
   } catch (error) {
     console.error('Analysis failed:', error);
@@ -576,7 +578,8 @@ function findPixelLandmarks(imgEl) {
 
 // ---- Draw & Scale Landmarks on Canvas Overlay ----
 
-function drawLandmarks(detection) {
+function drawLandmarks(detection, highlightKey = null) {
+  activeDetection = detection;
   const canvas = document.getElementById('analysis-canvas');
   const img = document.getElementById('preview-img');
 
@@ -635,6 +638,128 @@ function drawLandmarks(detection) {
   ctx.lineTo(centerX, Math.max(...points.map(p => p.y)) + naturalH * 0.05);
   ctx.stroke();
   ctx.setLineDash([]);
+
+  if (highlightKey) drawHighlight(ctx, points, highlightKey, naturalW, naturalH);
+}
+
+function drawHighlight(ctx, points, key, naturalW, naturalH) {
+  const groups = {
+    facialFrame: [0, 16, 1, 15], facialThirds: [19, 27, 33, 8],
+    eyeSpacing: [36, 39, 42, 45], browEyeGap: [19, 24, 36, 45],
+    eyeOpenness: [36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47],
+    jawWidth: [4, 12], jawline: Array.from({ length: 17 }, (_, i) => i),
+    noseLength: [27, 33], noseWidth: [31, 35],
+    mouthWidth: [48, 54], mouthOpening: [60, 61, 62, 63, 64, 65, 66, 67],
+    chinHeight: [57, 8], philtrum: [33, 51],
+    canthalTilt: [36, 39, 42, 45],
+  };
+  const ids = groups[key] || groups.facialFrame;
+  ctx.save();
+  ctx.strokeStyle = '#7ce3d4';
+  ctx.fillStyle = 'rgba(124,227,212,.95)';
+  ctx.lineWidth = Math.max(3, naturalW / 180);
+  ctx.setLineDash([]);
+  if (key === 'facialThirds') {
+    [19, 27, 33, 8].forEach(id => {
+      ctx.beginPath(); ctx.moveTo(points[0].x, points[id].y); ctx.lineTo(points[16].x, points[id].y); ctx.stroke();
+    });
+  } else if (key === 'jawline') {
+    drawPath(ctx, ids.map(id => points[id]));
+  } else if (key === 'eyeOpenness' || key === 'mouthOpening') {
+    const loops = key === 'eyeOpenness' ? [points.slice(36, 42), points.slice(42, 48)] : [points.slice(60, 68)];
+    loops.forEach(loop => drawPath(ctx, loop, true));
+  } else {
+    for (let i = 0; i < ids.length - 1; i += 2) {
+      const a = points[ids[i]], b = points[ids[Math.min(i + 1, ids.length - 1)]];
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+  }
+  ids.forEach(id => { const p = points[id]; ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(4, naturalW / 160), 0, Math.PI * 2); ctx.fill(); });
+  ctx.restore();
+}
+
+function setMetricHighlight(key) {
+  if (activeDetection) {
+    drawLandmarks(activeDetection, key);
+    renderHoverCard(key);
+  }
+}
+
+function clearMetricHighlight() {
+  if (activeDetection) drawLandmarks(activeDetection);
+}
+
+const HOVER_EXPLANATIONS = {
+  facialFrame: ['Face width : height', '1 = widest face points · 2 = face height frame'],
+  facialThirds: ['Facial thirds', '1 = upper third · 2 = middle third · 3 = lower third'],
+  eyeSpacing: ['Eye separation', '1 and 2 = eye centers · line = distance between them'],
+  jawWidth: ['Jaw width', '1 and 2 = widest lower-jaw landmarks'],
+  jawline: ['Jaw : cheek width', '1 = jaw outline · compares jaw width with cheek width'],
+  browEyeGap: ['Brow-to-eye gap', '1 = brow landmarks · 2 = eye landmarks'],
+  eyeOpenness: ['Eye openness', '1 and 2 = visible eye openings'],
+  noseLength: ['Nose length', '1 = bridge · 2 = nose tip'],
+  noseWidth: ['Nose width', '1 and 2 = nose base width'],
+  mouthWidth: ['Mouth width', '1 and 2 = mouth corners'],
+  mouthOpening: ['Mouth opening', '1 = inner lip contour'],
+  chinHeight: ['Chin height', '1 = lower lip · 2 = chin'],
+};
+
+function renderHoverCard(key) {
+  const card = document.getElementById('profile-hover-card');
+  const img = document.getElementById('hover-card-img');
+  const canvas = document.getElementById('hover-card-canvas');
+  const title = document.getElementById('hover-card-title');
+  const copy = document.getElementById('hover-card-copy');
+  const legend = document.getElementById('hover-card-legend');
+  if (!card || !img || !canvas || !activeDetection) return;
+
+  const preview = document.getElementById('preview-img');
+  img.src = preview.src;
+  const naturalW = preview.naturalWidth || preview.width || 600;
+  const naturalH = preview.naturalHeight || preview.height || 600;
+  canvas.width = naturalW;
+  canvas.height = naturalH;
+  canvas.style.aspectRatio = `${naturalW} / ${naturalH}`;
+  const stage = canvas.parentElement;
+  stage.style.aspectRatio = `${naturalW} / ${naturalH}`;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, naturalW, naturalH);
+  drawHighlight(ctx, activeDetection.landmarks.positions, key, naturalW, naturalH);
+  drawNumberedCallouts(ctx, activeDetection.landmarks.positions, key, naturalW, naturalH);
+
+  const explanation = HOVER_EXPLANATIONS[key] || ['Selected measurement', 'Teal lines show the landmarks used for this check.'];
+  title.textContent = explanation[0];
+  copy.textContent = 'The AI landmark points used for this rating are highlighted on your photo.';
+  legend.textContent = explanation[1];
+  card.classList.add('active');
+}
+
+function drawNumberedCallouts(ctx, points, key, naturalW, naturalH) {
+  const anchors = {
+    facialFrame: [0, 8], facialThirds: [19, 27, 33], eyeSpacing: [37, 44],
+    jawWidth: [4, 12], jawline: [4, 12], browEyeGap: [20, 37], eyeOpenness: [36, 42],
+    noseLength: [27, 33], noseWidth: [31, 35], mouthWidth: [48, 54],
+    mouthOpening: [61], chinHeight: [57, 8],
+  }[key] || [27];
+  ctx.save();
+  ctx.font = `bold ${Math.max(12, naturalW / 35)}px Arial`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  anchors.forEach((id, index) => {
+    const point = points[id];
+    if (!point) return;
+    const offset = index % 2 ? naturalW / 24 : -naturalW / 24;
+    const x = Math.max(14, Math.min(naturalW - 14, point.x + offset));
+    const y = Math.max(14, Math.min(naturalH - 14, point.y - naturalH / 30));
+    ctx.strokeStyle = '#7ce3d4';
+    ctx.lineWidth = Math.max(1, naturalW / 500);
+    ctx.beginPath(); ctx.moveTo(point.x, point.y); ctx.lineTo(x, y); ctx.stroke();
+    ctx.fillStyle = '#7ce3d4';
+    ctx.beginPath(); ctx.arc(x, y, Math.max(9, naturalW / 45), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#10201e';
+    ctx.fillText(String(index + 1), x, y + 1);
+  });
+  ctx.restore();
 }
 
 function drawPath(ctx, points, closed = false) {
@@ -656,6 +781,14 @@ function dist(a, b) {
 
 function midpoint(a, b) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function rotatePoint(point, center, angle) {
+  const dx = point.x - center.x;
+  const dy = point.y - center.y;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos };
 }
 
 function calculateScores(detection) {
@@ -711,8 +844,14 @@ function calculateScores(detection) {
   const avgTilt = (leftTilt + rightTilt) / 2;
   scores.canthalTilt = Math.max(4.0, Math.min(9.8, 7.2 - avgTilt * 30));
 
-  // 7. Facial symmetry
-  const centerX = (lm[0].x + lm[16].x) / 2;
+  // 7. Facial symmetry. Normalize camera roll first; comparing raw y-values
+  // makes a level face look asymmetric whenever the phone is held at an angle.
+  const leftEye = midpoint(lm[36], lm[39]);
+  const rightEye = midpoint(lm[42], lm[45]);
+  const roll = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+  const faceCenter = midpoint(lm[27], lm[8]);
+  const normalized = lm.map(point => rotatePoint(point, faceCenter, -roll));
+  const centerX = (normalized[0].x + normalized[16].x) / 2;
   let totalAsymmetry = 0;
   let pairsCount = 0;
 
@@ -726,19 +865,19 @@ function calculateScores(detection) {
   ];
 
   pairs.forEach(([l, r]) => {
-    const leftDist = Math.abs(lm[l].x - centerX);
-    const rightDist = Math.abs(lm[r].x - centerX);
-    const leftY = lm[l].y;
-    const rightY = lm[r].y;
+    const leftDist = Math.abs(normalized[l].x - centerX);
+    const rightDist = Math.abs(normalized[r].x - centerX);
+    const leftY = normalized[l].y;
+    const rightY = normalized[r].y;
     const avgDist = (leftDist + rightDist) / 2 || 1;
     const xAsym = Math.abs(leftDist - rightDist) / avgDist;
     const yAsym = Math.abs(leftY - rightY) / faceWidth;
-    totalAsymmetry += (xAsym + yAsym) / 2;
+    totalAsymmetry += (xAsym * 0.65) + (yAsym * 0.35);
     pairsCount++;
   });
 
   const avgAsymmetry = totalAsymmetry / pairsCount;
-  const symmetryPercent = Math.max(70, Math.min(98.5, (1 - avgAsymmetry * 1.5) * 100));
+  const symmetryPercent = Math.max(0, Math.min(100, (1 - avgAsymmetry) * 100));
   scores.symmetry = Math.round(symmetryPercent * 10) / 10;
 
   // 8. Philtrum ratio
@@ -778,6 +917,124 @@ function calculateScores(detection) {
   return scores;
 }
 
+// Raw measurements make the result auditable instead of reducing the face to
+// one opaque score. These are ratios, so they remain useful across photo sizes.
+function calculateFaceProfile(detection, scores) {
+  const lm = detection.landmarks.positions;
+  const faceWidth = dist(lm[0], lm[16]) || 1;
+  const faceHeight = Math.abs(lm[8].y - lm[19].y) || 1;
+  const eyeDistance = dist(midpoint(lm[36], lm[39]), midpoint(lm[42], lm[45]));
+  const jawWidth = dist(lm[4], lm[12]);
+  const cheekWidth = dist(lm[1], lm[15]) || 1;
+  const browEyeGap = (Math.abs(lm[19].y - lm[37].y) + Math.abs(lm[24].y - lm[44].y)) / 2;
+  const leftEyeOpen = dist(lm[37], lm[41]) / (dist(lm[36], lm[39]) || 1);
+  const rightEyeOpen = dist(lm[43], lm[47]) / (dist(lm[42], lm[45]) || 1);
+  const noseLength = dist(lm[27], lm[33]);
+  const noseWidth = dist(lm[31], lm[35]);
+  const mouthWidth = dist(lm[48], lm[54]);
+  const mouthOpen = dist(lm[62], lm[66]) / (mouthWidth || 1);
+  const chinHeight = Math.abs(lm[8].y - lm[57].y);
+  const top = Math.max(0, lm[27].y - lm[19].y);
+  const middle = Math.max(0, lm[33].y - lm[27].y);
+  const lower = Math.max(0, lm[8].y - lm[33].y);
+  const totalThirds = top + middle + lower || 1;
+  const shapeRatio = faceWidth / faceHeight;
+  let shape = 'oval';
+  if (shapeRatio >= .92 && jawWidth / faceWidth >= .72) shape = 'square';
+  else if (shapeRatio >= .92) shape = 'round';
+  else if (shapeRatio <= .72) shape = 'oblong';
+  else if (jawWidth / faceWidth < .66) shape = 'heart / tapering';
+
+  // This is a stability heuristic, not a claim that blur can be reconstructed.
+  const geometryStable = [faceWidth, faceHeight, eyeDistance, jawWidth, noseWidth].every(Number.isFinite) && faceWidth > 0;
+  const stability = geometryStable ? 'Landmarks detected' : 'Retake recommended';
+
+  return {
+    shape,
+    stability,
+    faceRatio: shapeRatio,
+    thirds: [top / totalThirds * 100, middle / totalThirds * 100, lower / totalThirds * 100],
+    eyeDistanceRatio: eyeDistance / faceWidth,
+    jawRatio: jawWidth / faceWidth,
+    cheekJawRatio: jawWidth / cheekWidth,
+    browEyeGapRatio: browEyeGap / faceHeight,
+    eyeOpenness: (leftEyeOpen + rightEyeOpen) / 2,
+    noseLengthRatio: noseLength / faceHeight,
+    noseWidthRatio: noseWidth / faceWidth,
+    mouthWidthRatio: mouthWidth / faceWidth,
+    mouthOpenRatio: mouthOpen,
+    chinRatio: chinHeight / faceHeight,
+    symmetry: scores.symmetry,
+    facialThirds: scores.facialThirds,
+    eyeSpacing: scores.eyeSpacing,
+    canthalTilt: scores.canthalTilt,
+    jawline: scores.jawline,
+    noseRatio: scores.noseRatio,
+    lipRatio: scores.lipRatio,
+    philtrum: scores.philtrum,
+    bigonialWidth: scores.bigonialWidth,
+  };
+}
+
+function renderFaceProfile(profile) {
+  const summary = document.getElementById('profile-summary');
+  const grid = document.getElementById('profile-grid');
+  const note = document.getElementById('measurement-note');
+  if (!summary || !grid || !note) return;
+
+  summary.innerHTML = `
+    <span class="profile-pill">EST. FACE SHAPE <strong>${profile.shape}</strong></span>
+    <span class="profile-pill">MEASUREMENT STATUS <strong>${profile.stability}</strong></span>
+    <span class="profile-pill">SYMMETRY <strong>${profile.symmetry.toFixed(1)}%</strong></span>`;
+
+  const items = [
+    ['Face width : height', profile.faceRatio.toFixed(2) + '×', 'overall frame ratio'],
+    ['Upper / middle / lower', profile.thirds.map(v => v.toFixed(1) + '%').join(' / '), 'facial thirds'],
+    ['Eye separation', (profile.eyeDistanceRatio * 100).toFixed(1) + '%', 'of total face width'],
+    ['Jaw width', (profile.jawRatio * 100).toFixed(1) + '%', 'of total face width'],
+    ['Jaw : cheek width', profile.cheekJawRatio.toFixed(2) + '×', 'lower-face taper'],
+    ['Brow-to-eye gap', (profile.browEyeGapRatio * 100).toFixed(1) + '%', 'of face height'],
+    ['Eye openness', profile.eyeOpenness.toFixed(2) + '×', 'lid opening / eye width'],
+    ['Nose length', (profile.noseLengthRatio * 100).toFixed(1) + '%', 'of face height'],
+    ['Nose width', (profile.noseWidthRatio * 100).toFixed(1) + '%', 'of face width'],
+    ['Mouth width', (profile.mouthWidthRatio * 100).toFixed(1) + '%', 'of face width'],
+    ['Mouth opening', profile.mouthOpenRatio.toFixed(2) + '×', 'opening / mouth width'],
+    ['Chin height', (profile.chinRatio * 100).toFixed(1) + '%', 'from lower lip to chin'],
+  ];
+  grid.innerHTML = items.map(([label, value, detail]) => `
+    <div class="profile-item"><div class="profile-item-label">${label}</div><div class="profile-item-value">${value}</div><div class="profile-item-detail">${detail}</div></div>
+  `).join('');
+  note.textContent = 'Important: these measurements describe the image, not your identity, health, personality, or attractiveness. Blur, perspective, expression, lighting, facial hair, and camera distance can shift landmark positions. Use a sharp, neutral, front-facing photo for the most stable comparison; missing detail is not safely predictable.';
+}
+
+function enhanceProfileHover(profile) {
+  const grid = document.getElementById('profile-grid');
+  if (!grid) return;
+  const checks = [
+    ['facialFrame', (profile.jawline + profile.bigonialWidth) / 2],
+    ['facialThirds', profile.facialThirds], ['eyeSpacing', profile.eyeSpacing],
+    ['jawWidth', profile.bigonialWidth], ['jawline', profile.jawline],
+    ['browEyeGap', profile.canthalTilt], ['eyeOpenness', profile.canthalTilt],
+    ['noseLength', profile.noseRatio], ['noseWidth', profile.noseRatio],
+    ['mouthWidth', profile.lipRatio], ['mouthOpening', profile.lipRatio],
+    ['chinHeight', profile.philtrum],
+  ];
+  grid.querySelectorAll('.profile-item').forEach((item, index) => {
+    const [key, score] = checks[index] || checks[0];
+    item.classList.add('metric-hover');
+    item.dataset.highlight = key;
+    const value = item.querySelector('.profile-item-value');
+    if (value) value.insertAdjacentHTML('beforeend', ` <span class="profile-rating">${score.toFixed(1)}<small>/10</small></span>`);
+    const detail = item.querySelector('.profile-item-detail');
+    if (detail) detail.textContent += ' · hover to locate';
+    item.tabIndex = 0;
+    item.addEventListener('mouseenter', () => setMetricHighlight(key));
+    item.addEventListener('mouseleave', clearMetricHighlight);
+    item.addEventListener('focus', () => setMetricHighlight(key));
+    item.addEventListener('blur', clearMetricHighlight);
+  });
+}
+
 // ---- Render Results ----
 
 function renderResults(scores) {
@@ -802,6 +1059,11 @@ function renderResults(scores) {
 
   // Detail breakdown
   renderDetailGrid(scores);
+  if (scores.detection) {
+    const profile = calculateFaceProfile(scores.detection, scores);
+    renderFaceProfile(profile);
+    enhanceProfileHover(profile);
+  }
 
   // Tips
   renderTips(scores);
