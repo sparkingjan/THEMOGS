@@ -554,6 +554,7 @@ section::before {
   width: 100%;
   height: auto;
   display: block;
+  transition: transform .7s var(--ease-out);
 }
 
 #analysis-canvas {
@@ -564,6 +565,7 @@ section::before {
   height: 100%;
   pointer-events: none;
   z-index: 10;
+  transition: transform .7s var(--ease-out);
 }
 
 .preview-actions {

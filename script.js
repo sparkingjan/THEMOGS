@@ -110,6 +110,60 @@ function withTimeout(promise, milliseconds) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// ---- YuNet free face detector ----
+// YuNet is used for fast, lightweight face detection. It intentionally feeds
+// a 68-point landmark refiner afterward because YuNet itself exposes only five
+// keypoints and cannot measure lips, jaw contour, brows, or facial thirds.
+let yunetSessionPromise = null;
+const YUNET_MODEL_URL = 'https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx';
+
+async function initYuNet() {
+  if (typeof ort === 'undefined') return null;
+  if (!yunetSessionPromise) {
+    ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+    yunetSessionPromise = ort.InferenceSession.create(YUNET_MODEL_URL, { executionProviders: ['wasm'] })
+      .catch(error => { console.warn('YuNet initialization error:', error); yunetSessionPromise = null; return null; });
+  }
+  return yunetSessionPromise;
+}
+
+async function runYuNetDetection(imgEl) {
+  try {
+    const session = await initYuNet();
+    if (!session) return null;
+    const inputSize = 320;
+    const canvas = document.createElement('canvas');
+    canvas.width = inputSize; canvas.height = inputSize;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(imgEl, 0, 0, inputSize, inputSize);
+    const rgba = ctx.getImageData(0, 0, inputSize, inputSize).data;
+    const input = new Float32Array(1 * 3 * inputSize * inputSize);
+    const plane = inputSize * inputSize;
+    for (let i = 0; i < plane; i++) {
+      const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+      input[i] = b - 104; input[plane + i] = g - 117; input[plane * 2 + i] = r - 123;
+    }
+    const tensor = new ort.Tensor('float32', input, [1, 3, inputSize, inputSize]);
+    const result = await session.run({ [session.inputNames[0]]: tensor });
+    const output = result[session.outputNames[0]];
+    const data = output.data;
+    const columns = output.dims[output.dims.length - 1] || 15;
+    let best = null;
+    for (let i = 0; i + columns <= data.length; i += columns) {
+      const score = Number(data[i + 14]);
+      if (!Number.isFinite(score) || score < 0.45 || (best && score <= best.score)) continue;
+      best = { x: data[i], y: data[i + 1], width: data[i + 2], height: data[i + 3], score };
+    }
+    if (!best) return null;
+    const scaleX = (imgEl.naturalWidth || inputSize) / inputSize;
+    const scaleY = (imgEl.naturalHeight || inputSize) / inputSize;
+    return { ...best, x: best.x * scaleX, y: best.y * scaleY, width: best.width * scaleX, height: best.height * scaleY };
+  } catch (error) {
+    console.warn('YuNet inference error:', error);
+    return null;
+  }
+}
+
 // ---- Legacy MediaPipe fallback ----
 let mpFaceMesh = null;
 let mediaPipeReady = false;
@@ -135,10 +189,8 @@ function initMediaPipe() {
   }
 }
 
-// Initialize MediaPipe on load
-document.addEventListener('DOMContentLoaded', () => {
-  initFaceLandmarker();
-});
+// YuNet is loaded lazily when a photo is analyzed; no paid API or model
+// service is required, and the old MediaPipe path is kept only for compatibility.
 
 // ---- State ----
 let currentImage = null;
@@ -204,6 +256,7 @@ function handleFile(file) {
       previewContainer.classList.add('active');
       emptyState.style.display = 'none';
       currentImage = previewImg;
+      resetPreviewZoom();
       const canvas = document.getElementById('analysis-canvas');
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -243,6 +296,7 @@ function capturePhoto() {
     stopCamera();
     previewContainer.classList.add('active');
     currentImage = previewImg;
+    resetPreviewZoom();
     
     // Auto-analyze photo immediately on capture
     analyzePhoto();
@@ -267,6 +321,7 @@ function resetUpload() {
   emptyState.style.display = '';
   document.getElementById('results-container').classList.remove('active');
   currentImage = null;
+  resetPreviewZoom();
   fileInput.value = '';
   const canvas = document.getElementById('analysis-canvas');
   canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
@@ -284,43 +339,45 @@ async function analyzePhoto() {
 
     let detection = null;
 
-    // 1. Try the current MediaPipe Face Landmarker Tasks model, but do not
-    // let a blocked CDN request hold the interface indefinitely.
-    detection = await withTimeout(runFaceLandmarkerDetection(currentImage), 6000);
-
-    // 2. Try legacy MediaPipe Face Mesh if the Tasks model is unavailable.
-    if (!mediaPipeReady) initMediaPipe();
-
-    if (!detection && mediaPipeReady && mpFaceMesh) {
+    // 1. YuNet is the primary free face detector. YuNet returns a box and
+    // five keypoints; face-api refines that face into 68 points for scoring.
+    const yunetFace = await withTimeout(runYuNetDetection(currentImage), 6000);
+    if (yunetFace && typeof faceapi !== 'undefined') {
       try {
-        detection = await withTimeout(runMediaPipeDetection(currentImage), 5000);
-      } catch (e) {
-        console.warn('MediaPipe detection exception:', e);
-      }
-    }
-
-    // 3. Try faceapi fallback if MediaPipe is unavailable.
-    if (!detection && typeof faceapi !== 'undefined') {
-      try {
-        console.log('Running face-api detection fallback...');
+        console.log('YuNet face detected; refining with free 68-point landmarks...');
         const faceApiResult = Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
           faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
-        ]).then(() => faceapi.detectSingleFace(currentImage, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks());
+        ]).then(() => faceapi.detectSingleFace(currentImage, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 })).withFaceLandmarks());
         const res = await withTimeout(faceApiResult, 6000);
         if (res) detection = res;
       } catch (e) {
-        console.warn('faceapi fallback error:', e);
+        console.warn('YuNet landmark refinement error:', e);
       }
     }
 
-    // 4. Pixel Feature Finder Fallback (keeps the UI functional offline).
+    // 2. Keep the free landmark model as a recovery path if YuNet misses.
+    if (!detection && typeof faceapi !== 'undefined') {
+      try {
+        const faceApiResult = Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
+          faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
+        ]).then(() => faceapi.detectSingleFace(currentImage, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 })).withFaceLandmarks());
+        const res = await withTimeout(faceApiResult, 6000);
+        if (res) detection = res;
+      } catch (e) {
+        console.warn('Free landmark fallback error:', e);
+      }
+    }
+
+    // 3. Pixel Feature Finder fallback keeps the UI usable offline.
     if (!detection || !detection.landmarks) {
       console.log('Running Pixel Feature Finder...');
       detection = findPixelLandmarks(currentImage);
     }
 
     drawLandmarks(detection);
+    zoomPreviewToFace(detection);
     analysisResults = calculateScores(detection);
     analysisResults.detection = detection;
     renderResults(analysisResults);
@@ -640,6 +697,36 @@ function drawLandmarks(detection, highlightKey = null) {
   ctx.setLineDash([]);
 
   if (highlightKey) drawHighlight(ctx, points, highlightKey, naturalW, naturalH);
+}
+
+function zoomPreviewToFace(detection) {
+  const img = document.getElementById('preview-img');
+  const canvas = document.getElementById('analysis-canvas');
+  if (!img || !canvas || !detection?.landmarks?.positions?.length) return;
+  const points = detection.landmarks.positions;
+  const naturalW = img.naturalWidth || img.width || 600;
+  const naturalH = img.naturalHeight || img.height || 600;
+  const faceIds = [...Array.from({ length: 17 }, (_, i) => i), ...Array.from({ length: 10 }, (_, i) => i + 17), 8];
+  const xs = faceIds.map(id => points[id].x);
+  const ys = faceIds.map(id => points[id].y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const faceWidth = (maxX - minX) / naturalW;
+  const faceHeight = (maxY - minY) / naturalH;
+  if (!faceWidth || !faceHeight) return;
+  const scale = Math.min(1.9, Math.max(1, Math.min(.82 / faceWidth, .82 / faceHeight)));
+  const centerX = ((minX + maxX) / 2) / naturalW;
+  const centerY = ((minY + maxY) / 2) / naturalH;
+  const transform = `translate(${(0.5 - centerX) * 100}%, ${(0.5 - centerY) * 100}%) scale(${scale})`;
+  img.style.transform = transform;
+  canvas.style.transform = transform;
+}
+
+function resetPreviewZoom() {
+  const img = document.getElementById('preview-img');
+  const canvas = document.getElementById('analysis-canvas');
+  if (img) img.style.transform = '';
+  if (canvas) canvas.style.transform = '';
 }
 
 function drawHighlight(ctx, points, key, naturalW, naturalH) {
