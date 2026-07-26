@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>THEMOGS — Face Analysis & Looksmaxxing</title>
+<meta name="description" content="Precision face analysis tool. Get your PSL rating, facial symmetry score, and detailed breakdown of facial proportions.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Loading overlay -->
+<div class="loading-overlay" id="loading-overlay">
+  <div class="loading-spinner"></div>
+  <div class="loading-text">Analyzing facial landmarks…</div>
+</div>
+
+<!-- Navigation -->
+<nav class="nav">
+  <div class="wrap">
+    <a href="index.html" class="logo">THEMOGS <span>V.02</span></a>
+    <div class="nav-links">
+      <a href="index.html" class="active">Analysis</a>
+      <a href="guide.html">Guide</a>
+    </div>
+  </div>
+</nav>
+
+<!-- Hero -->
+<header class="hero">
+  <div class="deco-line-container">
+    <div class="deco-line horizontal" style="top:30%"></div>
+    <div class="deco-line horizontal" style="top:70%"></div>
+    <div class="deco-line vertical" style="left:25%"></div>
+    <div class="deco-line vertical" style="left:75%"></div>
+    <span class="coord-mark" style="top:30%;left:25%;transform:translate(-100%,-100%)">X.25 Y.30</span>
+    <span class="coord-mark" style="top:70%;right:25%;transform:translate(100%,0)">X.75 Y.70</span>
+  </div>
+  <div class="wrap">
+    <div class="hero-copy">
+      <div class="eyebrow">Facial analysis system</div>
+      <h1>Know your<br><em>exact metrics.</em><br>Optimize everything.</h1>
+      <p class="lede">Upload a front-facing photo and get a precision breakdown of your facial proportions — PSL rating, symmetry score, and every measurement that matters.</p>
+      <div class="hero-cta">
+        <a href="#analysis" class="btn btn-primary"><span>Start analysis</span></a>
+        <a href="guide.html" class="btn btn-ghost"><span>Read the guide</span></a>
+      </div>
+    </div>
+    <div class="hero-art corner-frame">
+      <svg viewBox="0 0 400 400" fill="none">
+        <!-- Face wireframe mesh -->
+        <g class="mesh-line draw">
+          <!-- Face oval -->
+          <ellipse cx="200" cy="210" rx="120" ry="160" stroke-width="0.5"/>
+          <!-- Vertical center line -->
+          <line x1="200" y1="50" x2="200" y2="370" stroke-width="0.4"/>
+          <!-- Horizontal third lines -->
+          <line x1="80" y1="130" x2="320" y2="130" stroke-width="0.3"/>
+          <line x1="80" y1="210" x2="320" y2="210" stroke-width="0.3"/>
+          <line x1="80" y1="290" x2="320" y2="290" stroke-width="0.3"/>
+          <!-- Eye lines -->
+          <ellipse cx="160" cy="175" rx="28" ry="12" stroke-width="0.5"/>
+          <ellipse cx="240" cy="175" rx="28" ry="12" stroke-width="0.5"/>
+          <!-- Nose -->
+          <path d="M200,185 L188,240 Q200,248 212,240 Z" stroke-width="0.5"/>
+          <!-- Lips -->
+          <path d="M170,270 Q185,260 200,265 Q215,260 230,270" stroke-width="0.5"/>
+          <path d="M170,270 Q200,290 230,270" stroke-width="0.5"/>
+          <!-- Jaw structure -->
+          <path d="M80,210 Q85,320 200,370 Q315,320 320,210" stroke-width="0.4"/>
+          <!-- Brow line -->
+          <path d="M130,155 Q160,145 195,155" stroke-width="0.4"/>
+          <path d="M205,155 Q240,145 270,155" stroke-width="0.4"/>
+          <!-- Symmetry guide lines -->
+          <line x1="132" y1="175" x2="268" y2="175" stroke-width="0.2" stroke-dasharray="4 4"/>
+          <line x1="160" y1="100" x2="160" y2="290" stroke-width="0.2" stroke-dasharray="4 4"/>
+          <line x1="240" y1="100" x2="240" y2="290" stroke-width="0.2" stroke-dasharray="4 4"/>
+        </g>
+        <!-- Landmark dots -->
+        <g class="mesh-dot">
+          <!-- Eye centers -->
+          <circle cx="160" cy="175" r="2.5"/>
+          <circle cx="240" cy="175" r="2.5"/>
+          <!-- Nose tip -->
+          <circle cx="200" cy="240" r="2.5"/>
+          <!-- Lip corners -->
+          <circle cx="170" cy="270" r="2"/>
+          <circle cx="230" cy="270" r="2"/>
+          <!-- Chin -->
+          <circle cx="200" cy="370" r="2.5"/>
+          <!-- Jaw points -->
+          <circle cx="80" cy="210" r="2"/>
+          <circle cx="320" cy="210" r="2"/>
+          <!-- Brow peaks -->
+          <circle cx="160" cy="150" r="2"/>
+          <circle cx="240" cy="150" r="2"/>
+          <!-- Forehead -->
+          <circle cx="200" cy="50" r="2.5"/>
+          <!-- Hairline center -->
+          <circle cx="200" cy="130" r="1.5"/>
+        </g>
+        <!-- Pulse animations on key points -->
+        <circle class="pulse-ring" cx="160" cy="175" r="3" style="animation-delay:0s"/>
+        <circle class="pulse-ring" cx="240" cy="175" r="3" style="animation-delay:1s"/>
+        <circle class="pulse-ring" cx="200" cy="240" r="3" style="animation-delay:2s"/>
+        <!-- Labels -->
+        <text class="mesh-label" x="270" y="175" style="font-size:7px;fill:rgba(140,140,135,0.7)">CANTHAL TILT</text>
+        <text class="mesh-label" x="82" y="125" style="font-size:7px;fill:rgba(140,140,135,0.7)">UPPER THIRD</text>
+        <text class="mesh-label" x="82" y="205" style="font-size:7px;fill:rgba(140,140,135,0.7)">MIDDLE THIRD</text>
+        <text class="mesh-label" x="82" y="285" style="font-size:7px;fill:rgba(140,140,135,0.7)">LOWER THIRD</text>
+        <text class="mesh-label" x="325" y="215" style="font-size:7px;fill:rgba(140,140,135,0.7)">BIGONIAL</text>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<!-- Analysis Section -->
+<section id="analysis">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <h2>Face Analysis</h2>
+      <div class="desc">Upload a front-facing photo · AI detects 68 facial landmarks · Proportions scored against ideal ratios</div>
+    </div>
+
+    <div class="analysis-layout">
+      <!-- Left: Upload -->
+      <div class="analysis-upload-col">
+        <div class="upload-zone corner-frame reveal" id="upload-zone">
+          <div class="upload-icon">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <h3>Upload your photo</h3>
+          <p>Drag & drop or click to select · Front-facing, good lighting</p>
+          <div class="upload-actions">
+            <button class="upload-btn btn-primary-pick" id="btn-upload" type="button" onclick="triggerFileInput(event)">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Upload photo
+            </button>
+            <button class="upload-btn" id="btn-camera" type="button" onclick="startCamera()">
+              <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              Use webcam
+            </button>
+          </div>
+          <input type="file" id="file-input" accept="image/*" style="display:none">
+        </div>
+
+        <!-- Preview -->
+        <div class="preview-container corner-frame" id="preview-container">
+          <div class="preview-stage">
+            <img id="preview-img" src="" alt="Face preview">
+            <canvas id="analysis-canvas"></canvas>
+          </div>
+          <div class="preview-actions">
+            <button class="upload-btn" onclick="resetUpload()">
+              <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+              Upload new photo
+            </button>
+          </div>
+        </div>
+
+        <!-- Camera view -->
+        <div class="preview-container corner-frame" id="camera-container">
+          <div class="preview-stage">
+            <video id="camera-video" autoplay playsinline></video>
+          </div>
+          <div class="preview-actions">
+            <button class="upload-btn btn-primary-pick" onclick="capturePhoto()">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+              Take photo
+            </button>
+            <button class="upload-btn" onclick="stopCamera()">
+              <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Empty state / Results -->
+      <div class="analysis-result-col">
+        <div class="empty-state corner-frame" id="empty-state">
+          <svg viewBox="0 0 400 300" fill="none" style="width:200px;margin:0 auto 20px;opacity:0.3">
+            <ellipse cx="200" cy="150" rx="80" ry="110" stroke="var(--grey-dim)" stroke-width="0.8"/>
+            <line x1="200" y1="40" x2="200" y2="260" stroke="var(--grey-dim)" stroke-width="0.4" stroke-dasharray="4 4"/>
+            <line x1="120" y1="150" x2="280" y2="150" stroke="var(--grey-dim)" stroke-width="0.4" stroke-dasharray="4 4"/>
+            <circle cx="170" cy="130" r="12" stroke="var(--grey-dim)" stroke-width="0.6" fill="none"/>
+            <circle cx="230" cy="130" r="12" stroke="var(--grey-dim)" stroke-width="0.6" fill="none"/>
+          </svg>
+          <p>Upload a photo to begin facial analysis</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Results (hidden until analysis) -->
+    <div class="results-container" id="results-container">
+
+      <div class="line-h" style="margin:48px 0 40px"></div>
+
+      <!-- Main scores -->
+      <div class="section-head">
+        <h2>Analysis Results</h2>
+        <div class="desc">Scored from 68-point facial landmark detection · Based on golden ratio proportions</div>
+      </div>
+
+      <div class="score-main">
+        <!-- PSL Rating -->
+        <div class="score-card reveal">
+          <div class="score-ring-container">
+            <svg viewBox="0 0 100 100">
+              <circle class="score-ring-bg" cx="50" cy="50" r="40"/>
+              <circle class="score-ring-fill" cx="50" cy="50" r="40" id="ring-psl"/>
+            </svg>
+            <div class="score-value"><span id="val-psl">—</span><span class="unit">/10</span></div>
+          </div>
+          <div class="score-label">PSL Rating</div>
+          <div class="score-sublabel">Proportional symmetry level</div>
+          <div class="rating-badge" id="badge-psl">—</div>
+        </div>
+
+        <!-- Symmetry -->
+        <div class="score-card reveal reveal-delay-1">
+          <div class="score-ring-container">
+            <svg viewBox="0 0 100 100">
+              <circle class="score-ring-bg" cx="50" cy="50" r="40"/>
+              <circle class="score-ring-fill" cx="50" cy="50" r="40" id="ring-symmetry"/>
+            </svg>
+            <div class="score-value"><span id="val-symmetry">—</span><span class="unit">%</span></div>
+          </div>
+          <div class="score-label">Symmetry</div>
+          <div class="score-sublabel">Left / right balance</div>
+          <div class="rating-badge" id="badge-symmetry">—</div>
+        </div>
+
+        <!-- Average Score -->
+        <div class="score-card reveal reveal-delay-2">
+          <div class="score-ring-container">
+            <svg viewBox="0 0 100 100">
+              <circle class="score-ring-bg" cx="50" cy="50" r="40"/>
+              <circle class="score-ring-fill" cx="50" cy="50" r="40" id="ring-avg"/>
+            </svg>
+            <div class="score-value"><span id="val-avg">—</span><span class="unit">/10</span></div>
+          </div>
+          <div class="score-label">Overall Score</div>
+          <div class="score-sublabel">Composite average</div>
+          <div class="rating-badge" id="badge-avg">—</div>
+        </div>
+      </div>
+
+      <!-- Current vs estimated potential -->
+      <div class="potential-panel corner-frame">
+        <div class="section-head">
+          <h2>Current vs Potential</h2>
+          <div class="desc">A practical estimate based on measurable, improvable factors</div>
+        </div>
+        <div class="potential-grid">
+          <div class="potential-score">
+            <span class="potential-kicker">CURRENT PSL</span>
+            <strong id="current-psl">—</strong><span>/10</span>
+            <div class="potential-bar"><i id="current-psl-bar"></i></div>
+          </div>
+          <div class="potential-arrow">→</div>
+          <div class="potential-score potential-score-highlight">
+            <span class="potential-kicker">EST. POTENTIAL</span>
+            <strong id="potential-psl">—</strong><span>/10</span>
+            <div class="potential-bar"><i id="potential-psl-bar"></i></div>
+          </div>
+        </div>
+        <p class="potential-note" id="potential-note">Potential is an estimate, not a guarantee. Bone structure cannot be changed through grooming or lifestyle habits.</p>
+      </div>
+
+      <div class="line-h" style="margin:40px 0"></div>
+
+      <!-- Detail Breakdown -->
+      <div class="section-head">
+        <h2>Detailed Breakdown</h2>
+        <div class="desc">Each metric scored 0–10 against ideal facial proportions</div>
+      </div>
+
+      <div class="detail-grid" id="detail-grid">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="line-h" style="margin:48px 0 40px"></div>
+
+      <!-- Quick Tips -->
+      <div class="section-head">
+        <h2>Improvement Areas</h2>
+        <div class="desc">Based on your analysis · Actionable focus points</div>
+      </div>
+
+      <div class="tips-grid" id="tips-grid">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="line-h" style="margin:48px 0 40px"></div>
+
+      <!-- Complete improvement guide -->
+      <div class="section-head">
+        <h2>Your Potential Plan</h2>
+        <div class="desc">A prioritized guide generated from your three biggest opportunities</div>
+      </div>
+      <div class="guide-grid" id="guide-grid">
+        <!-- Populated by JS -->
+      </div>
+
+    </div><!-- /results-container -->
+
+  </div>
+</section>
+
+<!-- Footer -->
+<footer>
+  <div class="wrap">
+    <span>THEMOGS — Precision aesthetics</span>
+    <span>Analysis runs locally · No data stored on servers</span>
+  </div>
+</footer>
+
+<!-- Legacy MediaPipe and face-api.js compatibility fallbacks -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<!-- Smooth scrolling is optional; script.js safely falls back if this CDN is unavailable. -->
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.14/dist/lenis.min.js" crossorigin="anonymous"></script>
+<script src="script.js"></script>
+</body>
+</html>
