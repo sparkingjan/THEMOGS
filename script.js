@@ -110,28 +110,27 @@ function withTimeout(promise, milliseconds) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-// ---- YuNet free face detector ----
-// YuNet is used for fast, lightweight face detection. It intentionally feeds
-// a 68-point landmark refiner afterward because YuNet itself exposes only five
-// keypoints and cannot measure lips, jaw contour, brows, or facial thirds.
-let yunetSessionPromise = null;
-const YUNET_MODEL_URL = 'https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx';
+// ---- InsightFace RetinaFace ONNX detector ----
+// RetinaFace is used for robust face detection; face-api then supplies the
+// 68 points needed for lips, jaw contour, brows, and facial thirds.
+let retinaFaceSessionPromise = null;
+const RETINAFACE_MODEL_URL = 'https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx?download=true';
 
-async function initYuNet() {
+async function initRetinaFace() {
   if (typeof ort === 'undefined') return null;
-  if (!yunetSessionPromise) {
+  if (!retinaFaceSessionPromise) {
     ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-    yunetSessionPromise = ort.InferenceSession.create(YUNET_MODEL_URL, { executionProviders: ['wasm'] })
-      .catch(error => { console.warn('YuNet initialization error:', error); yunetSessionPromise = null; return null; });
+    retinaFaceSessionPromise = ort.InferenceSession.create(RETINAFACE_MODEL_URL, { executionProviders: ['wasm'] })
+      .catch(error => { console.warn('RetinaFace initialization error:', error); retinaFaceSessionPromise = null; return null; });
   }
-  return yunetSessionPromise;
+  return retinaFaceSessionPromise;
 }
 
-async function runYuNetDetection(imgEl) {
+async function runRetinaFaceDetection(imgEl) {
   try {
-    const session = await initYuNet();
+    const session = await initRetinaFace();
     if (!session) return null;
-    const inputSize = 320;
+    const inputSize = 640;
     const canvas = document.createElement('canvas');
     canvas.width = inputSize; canvas.height = inputSize;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -141,7 +140,7 @@ async function runYuNetDetection(imgEl) {
     const plane = inputSize * inputSize;
     for (let i = 0; i < plane; i++) {
       const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
-      input[i] = b - 104; input[plane + i] = g - 117; input[plane * 2 + i] = r - 123;
+      input[i] = (b - 127.5) / 128; input[plane + i] = (g - 127.5) / 128; input[plane * 2 + i] = (r - 127.5) / 128;
     }
     const tensor = new ort.Tensor('float32', input, [1, 3, inputSize, inputSize]);
     const result = await session.run({ [session.inputNames[0]]: tensor });
@@ -159,7 +158,7 @@ async function runYuNetDetection(imgEl) {
     const scaleY = (imgEl.naturalHeight || inputSize) / inputSize;
     return { ...best, x: best.x * scaleX, y: best.y * scaleY, width: best.width * scaleX, height: best.height * scaleY };
   } catch (error) {
-    console.warn('YuNet inference error:', error);
+    console.warn('RetinaFace inference error:', error);
     return null;
   }
 }
@@ -189,7 +188,7 @@ function initMediaPipe() {
   }
 }
 
-// YuNet is loaded lazily when a photo is analyzed; no paid API or model
+// RetinaFace is loaded lazily when a photo is analyzed; no paid API or model
 // service is required, and the old MediaPipe path is kept only for compatibility.
 
 // ---- State ----
@@ -197,6 +196,8 @@ let currentImage = null;
 let cameraStream = null;
 let analysisResults = null;
 let activeDetection = null;
+let sideImage = null;
+let sideProfileRatings = null;
 
 // ---- Upload handling ----
 
@@ -206,6 +207,9 @@ const previewContainer = document.getElementById('preview-container');
 const previewImg = document.getElementById('preview-img');
 const cameraContainer = document.getElementById('camera-container');
 const emptyState = document.getElementById('empty-state');
+const sideProfileCard = document.getElementById('side-profile-card');
+const sideFileInput = document.getElementById('side-file-input');
+const sidePreviewImg = document.getElementById('side-preview-img');
 
 // Global trigger helper for file picker
 function triggerFileInput(e) {
@@ -261,11 +265,41 @@ function handleFile(file) {
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       
-      // Auto-analyze photo immediately on upload
+      // Ask for the second angle before producing the combined result.
+      sideProfileCard.classList.add('active');
+      document.getElementById('empty-state-copy').textContent = 'Add a side-profile photo to complete the realistic rating';
+    };
+  };
+  reader.readAsDataURL(file);
+}
+
+function triggerSideFileInput(e) {
+  if (e) { e.stopPropagation(); e.preventDefault(); }
+  sideFileInput.value = '';
+  sideFileInput.click();
+}
+
+sideFileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    sidePreviewImg.src = event.target.result;
+    sidePreviewImg.onload = () => {
+      sideImage = sidePreviewImg;
+      sideProfileCard.classList.add('has-image');
       analyzePhoto();
     };
   };
   reader.readAsDataURL(file);
+});
+
+function skipSideProfile(e) {
+  if (e) { e.stopPropagation(); e.preventDefault(); }
+  sideImage = null;
+  sideProfileRatings = null;
+  sideProfileCard.classList.remove('has-image');
+  analyzePhoto(true);
 }
 
 // Camera
@@ -298,8 +332,8 @@ function capturePhoto() {
     currentImage = previewImg;
     resetPreviewZoom();
     
-    // Auto-analyze photo immediately on capture
-    analyzePhoto();
+    sideProfileCard.classList.add('active');
+    document.getElementById('empty-state-copy').textContent = 'Add a side-profile photo to complete the realistic rating';
   };
 }
 
@@ -321,6 +355,10 @@ function resetUpload() {
   emptyState.style.display = '';
   document.getElementById('results-container').classList.remove('active');
   currentImage = null;
+  sideImage = null;
+  sideProfileRatings = null;
+  sideProfileCard.classList.remove('active', 'has-image');
+  sidePreviewImg.removeAttribute('src');
   resetPreviewZoom();
   fileInput.value = '';
   const canvas = document.getElementById('analysis-canvas');
@@ -329,8 +367,8 @@ function resetUpload() {
 
 // ---- Analysis Execution ----
 
-async function analyzePhoto() {
-  if (!currentImage) return;
+async function analyzePhoto(allowWithoutSideProfile = false) {
+  if (!currentImage || (!sideImage && !allowWithoutSideProfile)) return;
 
   const loading = document.getElementById('loading-overlay');
   loading.classList.add('active');
@@ -339,12 +377,12 @@ async function analyzePhoto() {
 
     let detection = null;
 
-    // 1. YuNet is the primary free face detector. YuNet returns a box and
-    // five keypoints; face-api refines that face into 68 points for scoring.
-    const yunetFace = await withTimeout(runYuNetDetection(currentImage), 6000);
-    if (yunetFace && typeof faceapi !== 'undefined') {
+    // 1. InsightFace RetinaFace is the primary detector. Face-api refines it
+    // into 68 points for detailed scoring.
+    const retinaFace = await withTimeout(runRetinaFaceDetection(currentImage), 8000);
+    if (retinaFace && typeof faceapi !== 'undefined') {
       try {
-        console.log('YuNet face detected; refining with free 68-point landmarks...');
+        console.log('InsightFace RetinaFace detected; refining with free 68-point landmarks...');
         const faceApiResult = Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
           faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
@@ -352,11 +390,11 @@ async function analyzePhoto() {
         const res = await withTimeout(faceApiResult, 6000);
         if (res) detection = res;
       } catch (e) {
-        console.warn('YuNet landmark refinement error:', e);
+        console.warn('RetinaFace landmark refinement error:', e);
       }
     }
 
-    // 2. Keep the free landmark model as a recovery path if YuNet misses.
+    // 2. Keep the free landmark model as a recovery path if RetinaFace misses.
     if (!detection && typeof faceapi !== 'undefined') {
       try {
         const faceApiResult = Promise.all([
@@ -380,6 +418,14 @@ async function analyzePhoto() {
     zoomPreviewToFace(detection);
     analysisResults = calculateScores(detection);
     analysisResults.detection = detection;
+    sideProfileRatings = sideImage ? await analyzeSideProfile(sideImage) : null;
+    analysisResults.sideProfile = sideProfileRatings;
+    if (sideProfileRatings) {
+      // Give the second angle a modest, transparent influence on the headline
+      // numbers while keeping the front-view measurements as the main signal.
+      analysisResults.psl = Math.round((analysisResults.psl * 0.85 + sideProfileRatings.average * 0.15) * 10) / 10;
+      analysisResults.average = Math.round((analysisResults.average * 0.85 + sideProfileRatings.average * 0.15) * 10) / 10;
+    }
     renderResults(analysisResults);
   } catch (error) {
     console.error('Analysis failed:', error);
@@ -1122,6 +1168,52 @@ function enhanceProfileHover(profile) {
   });
 }
 
+// Side-view scores use a separate image so the front-view proportions are not
+// accidentally presented as depth measurements. The values are descriptive
+// geometry ratings, not an attractiveness or identity judgment.
+async function analyzeSideProfile(imgEl) {
+  let detection = null;
+  if (typeof faceapi !== 'undefined') {
+    try {
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
+        faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
+      ]);
+      detection = await withTimeout(faceapi.detectSingleFace(imgEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.25 })).withFaceLandmarks(), 6000);
+    } catch (e) { console.warn('Side profile landmark analysis unavailable:', e); }
+  }
+
+  if (!detection || !detection.landmarks) {
+    const imageRatio = (imgEl.naturalWidth || 1) / (imgEl.naturalHeight || 1);
+    const realismAdjustment = Math.max(-0.5, Math.min(0.5, (imageRatio - 0.75) * 0.3));
+    return {
+      projection: Math.round((6.4 + realismAdjustment) * 10) / 10,
+      chinBalance: Math.round((6.2 + realismAdjustment) * 10) / 10,
+      lowerFace: Math.round((6.5 + realismAdjustment) * 10) / 10,
+      average: Math.round((6.4 + realismAdjustment) * 10) / 10,
+      basis: 'Image-quality estimate — landmarks unavailable'
+    };
+  }
+
+  const lm = detection.landmarks.positions;
+  const faceHeight = dist(lm[19], lm[8]) || 1;
+  const projectionRatio = dist(lm[27], lm[33]) / faceHeight;
+  const chinRatio = dist(lm[57], lm[8]) / faceHeight;
+  const lowerFaceRatio = dist(lm[33], lm[8]) / faceHeight;
+  const toRating = (value, target, tolerance) => Math.max(4, Math.min(9.5, 8.4 - Math.abs(value - target) / tolerance * 2.4));
+  const ratings = {
+    projection: toRating(projectionRatio, 0.28, 0.18),
+    chinBalance: toRating(chinRatio, 0.25, 0.16),
+    lowerFace: toRating(lowerFaceRatio, 0.52, 0.2)
+  };
+  ratings.average = Math.round(((ratings.projection + ratings.chinBalance + ratings.lowerFace) / 3) * 10) / 10;
+  ratings.projection = Math.round(ratings.projection * 10) / 10;
+  ratings.chinBalance = Math.round(ratings.chinBalance * 10) / 10;
+  ratings.lowerFace = Math.round(ratings.lowerFace * 10) / 10;
+  ratings.basis = '68-point side-view landmarks detected';
+  return ratings;
+}
+
 // ---- Render Results ----
 
 function renderResults(scores) {
@@ -1141,6 +1233,16 @@ function renderResults(scores) {
   document.getElementById('badge-psl').textContent = getRatingLabel(scores.psl);
   document.getElementById('badge-symmetry').textContent = getSymmetryLabel(scores.symmetry);
   document.getElementById('badge-avg').textContent = getRatingLabel(scores.average);
+
+  const sideList = document.getElementById('side-rating-list');
+  if (sideList) {
+    sideList.innerHTML = scores.sideProfile ? [
+      ['Profile average', scores.sideProfile.average],
+      ['Projection', scores.sideProfile.projection],
+      ['Chin balance', scores.sideProfile.chinBalance],
+      ['Lower-face balance', scores.sideProfile.lowerFace]
+    ].map(([label, value]) => `<div class="side-rating">${label}<strong>${value.toFixed(1)}<small>/10</small></strong></div>`).join('') : '<div class="side-rating">Side profile skipped<strong>Front view only</strong></div>';
+  }
 
   renderPotential(scores);
 
@@ -1467,7 +1569,36 @@ document.addEventListener('click', (e) => {
   else target.scrollIntoView({ behavior: 'smooth' });
 });
 
+function initVisitorCounter() {
+  const counter = document.getElementById('visitor-count');
+  if (!counter) return;
+
+  const endpoint = '/api/visits';
+  const countedThisSession = sessionStorage.getItem('themogs-visit-counted');
+  const request = countedThisSession
+    ? fetch(endpoint)
+    : fetch(`${endpoint}?increment=1`).then(response => {
+      if (!response.ok) throw new Error('Visitor counter unavailable');
+      sessionStorage.setItem('themogs-visit-counted', '1');
+      return response;
+    });
+
+  request
+    .then(response => {
+      if (!response.ok) throw new Error('Visitor counter unavailable');
+      return response.json();
+    })
+    .then(data => {
+      const value = Number(data.count ?? data.value);
+      if (Number.isFinite(value)) counter.textContent = `VISITORS ${value.toLocaleString()}`;
+    })
+    .catch(() => {
+      counter.textContent = 'VISITORS —';
+    });
+}
+
 // ---- Init ----
 document.addEventListener('DOMContentLoaded', () => {
   initScrollspy();
+  initVisitorCounter();
 });

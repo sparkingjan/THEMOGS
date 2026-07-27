@@ -112,6 +112,7 @@
       </svg>
     </div>
   </div>
+  <div class="hero-visitor-count" id="visitor-count" aria-live="polite">VISITORS —</div>
 </header>
 
 <!-- Analysis Section -->
@@ -174,10 +175,32 @@
             </button>
           </div>
         </div>
+
       </div>
 
       <!-- Right: Empty state / Results -->
       <div class="analysis-result-col">
+        <!-- Side profile upload -->
+        <div class="side-profile-card corner-frame" id="side-profile-card">
+          <div class="side-profile-copy">
+            <div class="upload-icon small-upload-icon">
+              <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 14c1.5-2 3.5-3 5-3 2.5 0 3.5 2 5 4"/><circle cx="9" cy="9" r="1.5"/></svg>
+            </div>
+            <div>
+              <h3>Now add a side profile</h3>
+              <p>Use a neutral left or right side view so the profile ratings include projection and chin balance.</p>
+            </div>
+          </div>
+          <div class="side-profile-actions">
+            <button class="upload-btn btn-primary-pick" type="button" onclick="triggerSideFileInput(event)">Upload side profile</button>
+            <button class="upload-btn side-skip-btn" type="button" onclick="skipSideProfile(event)">Skip for now</button>
+          </div>
+          <input type="file" id="side-file-input" accept="image/*" style="display:none">
+          <div class="side-preview" id="side-preview">
+            <img id="side-preview-img" alt="Side profile preview">
+            <span>Side profile ready — calculating ratings…</span>
+          </div>
+        </div>
         <div class="empty-state corner-frame" id="empty-state">
           <svg viewBox="0 0 400 300" fill="none" style="width:200px;margin:0 auto 20px;opacity:0.3">
             <ellipse cx="200" cy="150" rx="80" ry="110" stroke="var(--grey-dim)" stroke-width="0.8"/>
@@ -186,7 +209,7 @@
             <circle cx="170" cy="130" r="12" stroke="var(--grey-dim)" stroke-width="0.6" fill="none"/>
             <circle cx="230" cy="130" r="12" stroke="var(--grey-dim)" stroke-width="0.6" fill="none"/>
           </svg>
-          <p>Upload a photo to begin facial analysis</p>
+          <p id="empty-state-copy">Upload a front-facing photo to begin facial analysis</p>
         </div>
       </div>
     </div>
@@ -244,6 +267,14 @@
           <div class="score-sublabel">Composite average</div>
           <div class="rating-badge" id="badge-avg">—</div>
         </div>
+      </div>
+
+      <div class="profile-rating-summary corner-frame" id="profile-rating-summary">
+        <div>
+          <div class="score-label">Side Profile Ratings</div>
+          <div class="score-sublabel">Projection and lower-face balance from the side view</div>
+        </div>
+        <div class="side-rating-list" id="side-rating-list"></div>
       </div>
 
       <!-- Current vs estimated potential -->
@@ -341,7 +372,7 @@
   </div>
 </footer>
 
-<!-- Free YuNet detector + face-api.js landmark refiner -->
+<!-- Free InsightFace RetinaFace detector + face-api.js landmark refiner -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
