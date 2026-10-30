@@ -5,7 +5,8 @@
 // ============================================================
 
 // ---- Lenis smooth scroll ----
-const lenis = typeof Lenis !== 'undefined' ? new Lenis({
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const lenis = !reducedMotion && typeof Lenis !== 'undefined' ? new Lenis({
   duration: 1.2,
   easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
   smoothWheel: true,
@@ -15,10 +16,10 @@ function raf(time) {
   if (lenis) lenis.raf(time);
   requestAnimationFrame(raf);
 }
-requestAnimationFrame(raf);
+if (lenis) requestAnimationFrame(raf);
 
 // ---- Scroll reveal (Intersection Observer) ----
-const revealObserver = new IntersectionObserver((entries) => {
+const revealObserver = typeof IntersectionObserver === 'undefined' ? { observe: el => el.classList.add('visible') } : new IntersectionObserver((entries) => {
   entries.forEach(entry => {
     if (entry.isIntersecting) {
       entry.target.classList.add('visible');
@@ -37,159 +38,89 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
-// ---- MediaPipe Face Landmarker Tasks Initialization ----
-// The Tasks API is the primary detector. It is more current and robust than
-// the legacy Face Mesh solution, while the older detector remains available
-// as a fallback for browsers where the Tasks bundle cannot load.
-let faceLandmarker = null;
-let faceLandmarkerPromise = null;
+// ---- Local MediaPipe 478-point detector ----
+let detectorWorker = null;
+let detectorRequest = null;
+let detectorSequence = 0;
 
-async function initFaceLandmarker() {
-  if (faceLandmarker) return faceLandmarker;
-  if (!faceLandmarkerPromise) {
-    faceLandmarkerPromise = import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/vision_bundle.mjs')
-      .then(async ({ FilesetResolver, FaceLandmarker }) => {
-        const vision = await FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm'
-        );
-        const options = {
-          baseOptions: {
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-            delegate: 'GPU'
-          },
-          runningMode: 'IMAGE',
-          numFaces: 1,
-          minFaceDetectionConfidence: 0.65,
-          minFacePresenceConfidence: 0.65,
-          minTrackingConfidence: 0.65,
-          outputFaceBlendshapes: true
-        };
-
-        try {
-          faceLandmarker = await FaceLandmarker.createFromOptions(vision, options);
-        } catch (gpuError) {
-          console.warn('GPU face model unavailable; retrying with CPU.', gpuError);
-          options.baseOptions.delegate = 'CPU';
-          faceLandmarker = await FaceLandmarker.createFromOptions(vision, options);
-        }
-        console.log('MediaPipe Face Landmarker Tasks AI initialized.');
-        return faceLandmarker;
-      })
-      .catch((error) => {
-        faceLandmarkerPromise = null;
-        console.warn('Face Landmarker Tasks initialization error:', error);
-        return null;
-      });
+function stopDetector(message = 'Analysis cancelled.') {
+  if (detectorRequest) {
+    clearTimeout(detectorRequest.timer);
+    detectorRequest.reject(new Error(message));
+    detectorRequest = null;
   }
-  return faceLandmarkerPromise;
+  detectorWorker?.terminate();
+  detectorWorker = null;
 }
 
-async function runFaceLandmarkerDetection(imgEl) {
-  const landmarker = await initFaceLandmarker();
-  if (!landmarker) return null;
-
-  try {
-    const result = landmarker.detect(imgEl);
-    if (!result.faceLandmarks || !result.faceLandmarks.length) return null;
-
-    const mpLandmarks = result.faceLandmarks[0];
-    const naturalW = imgEl.naturalWidth || imgEl.width || 600;
-    const naturalH = imgEl.naturalHeight || imgEl.height || 600;
-    return mapMediaPipeTo68(mpLandmarks, naturalW, naturalH);
-  } catch (error) {
-    console.warn('Face Landmarker Tasks detection error:', error);
-    return null;
+function ensureDetectorWorker() {
+  if (detectorWorker) return detectorWorker;
+  if (typeof Worker === 'undefined' || typeof createImageBitmap === 'undefined') {
+    throw new Error('This browser does not support local face analysis. Try a current Chrome, Edge, Firefox, or Safari browser.');
   }
+  const worker = new Worker('face-worker.js');
+  worker.onmessage = ({ data }) => {
+    const pending = detectorRequest;
+    if (!pending || data.id !== pending.id) return;
+    if (data.stage) {
+      showStatus(data.stage === 'loading' ? 'Loading MediaPipe Face Landmarker… First use can take a moment.' : 'Detecting 478 facial landmarks…');
+      return;
+    }
+    clearTimeout(pending.timer);
+    detectorRequest = null;
+    if (data.error) {
+      console.warn('Face detector:', data.detail);
+      worker.terminate();
+      detectorWorker = null;
+      pending.reject(new Error(data.error));
+    } else pending.resolve(data.faces);
+  };
+  worker.onerror = event => {
+    event.preventDefault();
+    stopDetector('The face-analysis worker could not start. Reload the page or try an updated browser.');
+  };
+  detectorWorker = worker;
+  return worker;
 }
 
-function withTimeout(promise, milliseconds) {
-  let timer;
-  const timeout = new Promise(resolve => {
-    timer = setTimeout(() => resolve(null), milliseconds);
+async function detectFace(image) {
+  if (typeof createImageBitmap === 'undefined' || typeof Worker === 'undefined') {
+    throw new Error('This browser does not support local face analysis. Try a current Chrome, Edge, Firefox, or Safari browser.');
+  }
+  const token = generation;
+  const bitmap = await createImageBitmap(image);
+  if (token !== generation) { bitmap.close(); throw new Error('Analysis cancelled.'); }
+  let worker;
+  try { worker = ensureDetectorWorker(); }
+  catch (error) { bitmap.close(); throw error; }
+  const width = bitmap.width, height = bitmap.height;
+  const faces = await new Promise((resolve, reject) => {
+    const id = ++detectorSequence;
+    const timer = setTimeout(() => stopDetector('Face analysis took too long. Please retry or use a smaller photo.'), 45000);
+    detectorRequest = { id, resolve, reject, timer };
+    try { worker.postMessage({ id, image: bitmap }, [bitmap]); }
+    catch (error) { bitmap.close(); stopDetector('The photo could not be sent to the local detector. Please retry.'); }
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return interpretFaceLandmarks(faces, width, height);
 }
 
-// ---- InsightFace RetinaFace ONNX detector ----
-// RetinaFace is used for robust face detection; face-api then supplies the
-// 68 points needed for lips, jaw contour, brows, and facial thirds.
-let retinaFaceSessionPromise = null;
-const RETINAFACE_MODEL_URL = 'https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx?download=true';
-
-async function initRetinaFace() {
-  if (typeof ort === 'undefined') return null;
-  if (!retinaFaceSessionPromise) {
-    ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-    retinaFaceSessionPromise = ort.InferenceSession.create(RETINAFACE_MODEL_URL, { executionProviders: ['wasm'] })
-      .catch(error => { console.warn('RetinaFace initialization error:', error); retinaFaceSessionPromise = null; return null; });
+function interpretFaceLandmarks(faces, width, height) {
+  if (!Array.isArray(faces) || faces.length === 0) throw new Error('No face detected. Use one unobstructed, front-facing face with even lighting. Crop closer so your face fills most of the photo.');
+  if (faces.length !== 1) throw new Error('More than one face detected. Crop the photo to include only your face.');
+  const mesh = faces[0];
+  if (mesh.length !== 478 || !mesh.every(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) {
+    throw new Error('The model returned incomplete landmarks. Please retake the photo.');
   }
-  return retinaFaceSessionPromise;
+  const detection = mapMediaPipeTo68(mesh, width, height);
+  detection.mesh = mesh;
+  detection.model = 'MediaPipe Face Landmarker · 478 landmarks';
+  return detection;
 }
 
-async function runRetinaFaceDetection(imgEl) {
-  try {
-    const session = await initRetinaFace();
-    if (!session) return null;
-    const inputSize = 640;
-    const canvas = document.createElement('canvas');
-    canvas.width = inputSize; canvas.height = inputSize;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(imgEl, 0, 0, inputSize, inputSize);
-    const rgba = ctx.getImageData(0, 0, inputSize, inputSize).data;
-    const input = new Float32Array(1 * 3 * inputSize * inputSize);
-    const plane = inputSize * inputSize;
-    for (let i = 0; i < plane; i++) {
-      const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
-      input[i] = (b - 127.5) / 128; input[plane + i] = (g - 127.5) / 128; input[plane * 2 + i] = (r - 127.5) / 128;
-    }
-    const tensor = new ort.Tensor('float32', input, [1, 3, inputSize, inputSize]);
-    const result = await session.run({ [session.inputNames[0]]: tensor });
-    const output = result[session.outputNames[0]];
-    const data = output.data;
-    const columns = output.dims[output.dims.length - 1] || 15;
-    let best = null;
-    for (let i = 0; i + columns <= data.length; i += columns) {
-      const score = Number(data[i + 14]);
-      if (!Number.isFinite(score) || score < 0.45 || (best && score <= best.score)) continue;
-      best = { x: data[i], y: data[i + 1], width: data[i + 2], height: data[i + 3], score };
-    }
-    if (!best) return null;
-    const scaleX = (imgEl.naturalWidth || inputSize) / inputSize;
-    const scaleY = (imgEl.naturalHeight || inputSize) / inputSize;
-    return { ...best, x: best.x * scaleX, y: best.y * scaleY, width: best.width * scaleX, height: best.height * scaleY };
-  } catch (error) {
-    console.warn('RetinaFace inference error:', error);
-    return null;
-  }
+function validDetection(detection) {
+  const points = detection?.landmarks?.positions;
+  return points?.length === 68 && points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y)) && dist(points[0], points[16]) > 1;
 }
-
-// ---- Legacy MediaPipe fallback ----
-let mpFaceMesh = null;
-let mediaPipeReady = false;
-
-function initMediaPipe() {
-  if (typeof FaceMesh === 'undefined') return false;
-  try {
-    mpFaceMesh = new FaceMesh({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
-    });
-    mpFaceMesh.setOptions({
-      maxNumFaces: 1,
-      refineLandmarks: true,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5
-    });
-    mediaPipeReady = true;
-    console.log('Google MediaPipe Face Mesh AI initialized.');
-    return true;
-  } catch (e) {
-    console.warn('MediaPipe initialization error:', e);
-    return false;
-  }
-}
-
-// RetinaFace is loaded lazily when a photo is analyzed; no paid API or model
-// service is required, and the old MediaPipe path is kept only for compatibility.
 
 // ---- State ----
 let currentImage = null;
@@ -198,6 +129,9 @@ let analysisResults = null;
 let activeDetection = null;
 let sideImage = null;
 let sideProfileRatings = null;
+let generation = 0;
+let cameraGeneration = 0;
+let analyzing = false;
 
 // ---- Upload handling ----
 
@@ -225,52 +159,75 @@ function triggerFileInput(e) {
 }
 
 // Drag & drop
-uploadZone.addEventListener('dragover', (e) => {
+uploadZone?.addEventListener('dragover', (e) => {
   e.preventDefault();
   uploadZone.classList.add('drag-over');
 });
-uploadZone.addEventListener('dragleave', () => {
+uploadZone?.addEventListener('dragleave', () => {
   uploadZone.classList.remove('drag-over');
 });
-uploadZone.addEventListener('drop', (e) => {
+uploadZone?.addEventListener('drop', (e) => {
   e.preventDefault();
   uploadZone.classList.remove('drag-over');
   const file = e.dataTransfer.files[0];
-  if (file && file.type.startsWith('image/')) handleFile(file);
+  if (file) handleFile(file);
 });
 
 // Direct uploadZone click trigger fallback
-uploadZone.addEventListener('click', (e) => {
+uploadZone?.addEventListener('click', (e) => {
   if (e.target.closest('button') || e.target.closest('.upload-btn') || e.target.id === 'file-input') return;
   triggerFileInput(e);
 });
 
 // File input change listener
-fileInput.addEventListener('change', (e) => {
+fileInput?.addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (file) handleFile(file);
 });
 
-function handleFile(file) {
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    previewImg.src = e.target.result;
-    previewImg.onload = () => {
-      uploadZone.style.display = 'none';
-      previewContainer.classList.add('active');
-      emptyState.style.display = 'none';
-      currentImage = previewImg;
-      resetPreviewZoom();
-      const canvas = document.getElementById('analysis-canvas');
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      
-      // Ask for the second angle before producing the combined result.
-      sideProfileCard.classList.add('active');
-      document.getElementById('empty-state-copy').textContent = 'Add a side-profile photo to complete the realistic rating';
-    };
-  };
-  reader.readAsDataURL(file);
+function showStatus(message, error = false) {
+  const status = document.getElementById('analysis-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('is-error', error);
+}
+async function readPhoto(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a JPG, PNG, or WebP image.');
+  if (file.size > 15 * 1024 * 1024) throw new Error('This photo is too large. Choose a file under 15 MB.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    if (Math.min(img.naturalWidth, img.naturalHeight) < 128) throw new Error('Choose a larger photo, at least 128 pixels on each side.');
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.92);
+  } catch (error) {
+    if (error.name === 'EncodingError') throw new Error('This image could not be opened. Try another JPG, PNG, or WebP.');
+    throw error;
+  } finally { URL.revokeObjectURL(url); }
+}
+async function handleFile(file) {
+  resetUpload();
+  const token = generation;
+  showStatus('Opening your photo…');
+  try {
+    const source = await readPhoto(file);
+    if (token !== generation) return;
+    previewImg.src = source;
+    await previewImg.decode();
+    if (token !== generation) return;
+    uploadZone.style.display = 'none';
+    previewContainer.classList.add('active');
+    emptyState.style.display = 'none';
+    currentImage = previewImg;
+    sideProfileCard.classList.add('active');
+    showStatus('Photo ready. Add an optional side view or analyze the front view.');
+  } catch (error) { if (token === generation) showStatus(error.message, true); }
 }
 
 function triggerSideFileInput(e) {
@@ -279,20 +236,23 @@ function triggerSideFileInput(e) {
   sideFileInput.click();
 }
 
-sideFileInput.addEventListener('change', (e) => {
+sideFileInput?.addEventListener('change', async (e) => {
   const file = e.target.files[0];
-  if (!file || !file.type.startsWith('image/')) return;
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    sidePreviewImg.src = event.target.result;
-    sidePreviewImg.onload = () => {
-      sideImage = sidePreviewImg;
-      sideProfileCard.classList.add('has-image');
-      analyzePhoto();
-    };
-  };
-  reader.readAsDataURL(file);
+  if (!file || !currentImage) return;
+  const token = ++generation;
+  sideImage = null;
+  try {
+    const source = await readPhoto(file);
+    if (token !== generation) return;
+    sidePreviewImg.src = source;
+    await sidePreviewImg.decode();
+    if (token !== generation) return;
+    sideImage = sidePreviewImg;
+    sideProfileCard.classList.add('has-image');
+    analyzePhoto();
+  } catch (error) { if (token === generation) showStatus(error.message, true); }
 });
+
 
 function skipSideProfile(e) {
   if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -304,40 +264,45 @@ function skipSideProfile(e) {
 
 // Camera
 async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) { showStatus('Webcam requires HTTPS or localhost. You can upload a photo instead.', true); return; }
+  stopCamera();
+  const token = ++cameraGeneration;
+  showStatus('Waiting for camera permission…');
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
     });
+    if (token !== cameraGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
     cameraStream = stream;
     const video = document.getElementById('camera-video');
     video.srcObject = stream;
+    await video.play();
+    if (token !== cameraGeneration) return;
+    showStatus('Center your face and wait for a clear preview before taking a photo.');
     uploadZone.style.display = 'none';
     cameraContainer.classList.add('active');
     emptyState.style.display = 'none';
   } catch (e) {
-    alert('Camera access denied. Please allow camera permissions or upload a photo.');
+    if (token === cameraGeneration) { stopCamera(); showStatus('Camera unavailable. Check camera permissions or upload a photo.', true); }
   }
 }
 
 function capturePhoto() {
   const video = document.getElementById('camera-video');
+  if (video.readyState < 2 || !video.videoWidth) { showStatus('The camera is not ready yet. Wait for the live preview.', true); return; }
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth || 640;
-  canvas.height = video.videoHeight || 480;
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
   canvas.getContext('2d').drawImage(video, 0, 0);
-  previewImg.src = canvas.toDataURL('image/jpeg');
-  previewImg.onload = () => {
-    stopCamera();
-    previewContainer.classList.add('active');
-    currentImage = previewImg;
-    resetPreviewZoom();
-    
-    sideProfileCard.classList.add('active');
-    document.getElementById('empty-state-copy').textContent = 'Add a side-profile photo to complete the realistic rating';
-  };
+  stopCamera();
+  const token = generation;
+  canvas.toBlob(blob => { if (blob && token === generation) handleFile(new File([blob], 'camera.jpg', { type: 'image/jpeg' })); }, 'image/jpeg', 0.92);
 }
 
 function stopCamera() {
+  cameraGeneration++;
+  const video = document.getElementById('camera-video');
+  if (video) video.srcObject = null;
   if (cameraStream) {
     cameraStream.getTracks().forEach(t => t.stop());
     cameraStream = null;
@@ -350,6 +315,15 @@ function stopCamera() {
 }
 
 function resetUpload() {
+  generation++;
+  stopDetector();
+  analyzing = false;
+  stopCamera();
+  analysisResults = null;
+  activeDetection = null;
+  document.getElementById('loading-overlay').classList.remove('active');
+  document.getElementById('analysis').removeAttribute('aria-busy');
+  showStatus('Choose a clear, front-facing photo to begin.');
   previewContainer.classList.remove('active');
   uploadZone.style.display = '';
   emptyState.style.display = '';
@@ -361,6 +335,8 @@ function resetUpload() {
   sidePreviewImg.removeAttribute('src');
   resetPreviewZoom();
   fileInput.value = '';
+  sideFileInput.value = '';
+  previewImg.removeAttribute('src');
   const canvas = document.getElementById('analysis-canvas');
   canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
 }
@@ -368,112 +344,42 @@ function resetUpload() {
 // ---- Analysis Execution ----
 
 async function analyzePhoto(allowWithoutSideProfile = false) {
-  if (!currentImage || (!sideImage && !allowWithoutSideProfile)) return;
-
+  if (analyzing || !currentImage || (!sideImage && !allowWithoutSideProfile)) return;
+  const token = generation;
+  const image = currentImage;
+  const profileImage = sideImage;
   const loading = document.getElementById('loading-overlay');
+  analyzing = true;
   loading.classList.add('active');
+  document.getElementById('analysis').setAttribute('aria-busy', 'true');
+  document.getElementById('results-container').classList.remove('active');
+  showStatus('Loading landmark models and analyzing your photo…');
   try {
-    await new Promise(r => setTimeout(r, 300));
-
-    let detection = null;
-
-    // 1. InsightFace RetinaFace is the primary detector. Face-api refines it
-    // into 68 points for detailed scoring.
-    const retinaFace = await withTimeout(runRetinaFaceDetection(currentImage), 8000);
-    if (retinaFace && typeof faceapi !== 'undefined') {
-      try {
-        console.log('InsightFace RetinaFace detected; refining with free 68-point landmarks...');
-        const faceApiResult = Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
-          faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
-        ]).then(() => faceapi.detectSingleFace(currentImage, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 })).withFaceLandmarks());
-        const res = await withTimeout(faceApiResult, 6000);
-        if (res) detection = res;
-      } catch (e) {
-        console.warn('RetinaFace landmark refinement error:', e);
-      }
-    }
-
-    // 2. Keep the free landmark model as a recovery path if RetinaFace misses.
-    if (!detection && typeof faceapi !== 'undefined') {
-      try {
-        const faceApiResult = Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
-          faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
-        ]).then(() => faceapi.detectSingleFace(currentImage, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 })).withFaceLandmarks());
-        const res = await withTimeout(faceApiResult, 6000);
-        if (res) detection = res;
-      } catch (e) {
-        console.warn('Free landmark fallback error:', e);
-      }
-    }
-
-    // 3. Pixel Feature Finder fallback keeps the UI usable offline.
-    if (!detection || !detection.landmarks) {
-      console.log('Running Pixel Feature Finder...');
-      detection = findPixelLandmarks(currentImage);
-    }
-
+    const detection = await detectFace(image);
+    if (token !== generation) return;
+    if (!validDetection(detection)) throw new Error('No clear face detected, or the model could not load. Use one front-facing face in good light and check your connection.');
+    const scores = calculateScores(detection);
+    scores.detection = detection;
+    // A frontal landmark model cannot validate true side-profile projection.
+    // Keep this optional photo as a reference; never fabricate profile ratings.
+    scores.sideProfile = null;
+    scores.sideProfileProvided = !!profileImage;
+    analysisResults = scores;
     drawLandmarks(detection);
     zoomPreviewToFace(detection);
-    analysisResults = calculateScores(detection);
-    analysisResults.detection = detection;
-    sideProfileRatings = sideImage ? await analyzeSideProfile(sideImage) : null;
-    analysisResults.sideProfile = sideProfileRatings;
-    if (sideProfileRatings) {
-      // Give the second angle a modest, transparent influence on the headline
-      // numbers while keeping the front-view measurements as the main signal.
-      analysisResults.psl = Math.round((analysisResults.psl * 0.85 + sideProfileRatings.average * 0.15) * 10) / 10;
-      analysisResults.average = Math.round((analysisResults.average * 0.85 + sideProfileRatings.average * 0.15) * 10) / 10;
+    renderResults(scores);
+    showStatus('Analysis complete with MediaPipe: 478 landmarks detected. Scores describe photo geometry, not objective attractiveness.');
+  } catch (error) { if (token === generation) showStatus(error.message || 'Analysis failed. Please try another photo.', true); }
+  finally {
+    if (token === generation) {
+      analyzing = false;
+      loading.classList.remove('active');
+      document.getElementById('analysis').removeAttribute('aria-busy');
     }
-    renderResults(analysisResults);
-  } catch (error) {
-    console.error('Analysis failed:', error);
-    alert('Analysis could not load the AI model. Please try again or check your internet connection.');
-  } finally {
-    // Never leave the loading overlay stuck on screen.
-    loading.classList.remove('active');
   }
 }
+window.addEventListener('pagehide', () => { stopDetector(); if (cameraStream) cameraStream.getTracks().forEach(t => t.stop()); });
 
-// ---- MediaPipe Async Wrapper ----
-
-function runMediaPipeDetection(imgEl) {
-  return new Promise((resolve) => {
-    let resolved = false;
-
-    const timeout = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        resolve(null);
-      }
-    }, 4000);
-
-    mpFaceMesh.onResults((results) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timeout);
-
-      if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
-        const mpLandmarks = results.multiFaceLandmarks[0];
-        const naturalW = imgEl.naturalWidth || imgEl.width || 600;
-        const naturalH = imgEl.naturalHeight || imgEl.height || 600;
-        const mapped = mapMediaPipeTo68(mpLandmarks, naturalW, naturalH);
-        resolve(mapped);
-      } else {
-        resolve(null);
-      }
-    });
-
-    mpFaceMesh.send({ image: imgEl }).catch(() => {
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timeout);
-        resolve(null);
-      }
-    });
-  });
-}
 
 // ---- Map MediaPipe 468 3D Landmarks to 68 Structural Points ----
 
@@ -482,14 +388,14 @@ function mapMediaPipeTo68(mp, imgW, imgH) {
   const p = mp.map(pt => ({ x: pt.x * imgW, y: pt.y * imgH }));
 
   // Anatomical index mapping from 468 MediaPipe Mesh to 68 Standard Landmark Points
-  const jawIdx = [234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 454];
+  const jawIdx = [234, 93, 132, 58, 172, 136, 150, 149, 152, 378, 379, 365, 397, 288, 361, 323, 454];
   const leftBrowIdx = [70, 63, 105, 66, 107];
   const rightBrowIdx = [336, 296, 334, 293, 300];
   const noseBridgeIdx = [168, 6, 197, 195];
   const noseBaseIdx = [98, 97, 2, 326, 327];
   const leftEyeIdx = [33, 160, 158, 133, 153, 144];
   const rightEyeIdx = [362, 385, 387, 263, 373, 380];
-  const mouthOuterIdx = [61, 40, 37, 0, 267, 291, 321, 314, 17, 84, 91, 146];
+  const mouthOuterIdx = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91];
   const mouthInnerIdx = [78, 81, 13, 311, 308, 402, 14, 178];
 
   const positions = new Array(68);
@@ -518,168 +424,7 @@ function mapMediaPipeTo68(mp, imgW, imgH) {
   };
 }
 
-// ---- Pixel Feature Computer Vision Finder ----
-
-function findPixelLandmarks(imgEl) {
-  const naturalW = imgEl.naturalWidth || imgEl.width || 600;
-  const naturalH = imgEl.naturalHeight || imgEl.height || 600;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = naturalW;
-  canvas.height = naturalH;
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(imgEl, 0, 0, naturalW, naturalH);
-
-  let faceBox = null;
-
-  try {
-    const imgData = ctx.getImageData(0, 0, naturalW, naturalH);
-    const data = imgData.data;
-
-    let minX = naturalW, maxX = 0, minY = naturalH, maxY = 0;
-    let skinCount = 0;
-
-    for (let y = 0; y < naturalH; y += 4) {
-      for (let x = 0; x < naturalW; x += 4) {
-        const idx = (y * naturalW + x) * 4;
-        const r = data[idx], g = data[idx+1], b = data[idx+2];
-        if (r > 45 && g > 30 && b > 20 && r > g && (r - Math.min(g, b)) > 12) {
-          skinCount++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-
-    if (skinCount > 100 && maxX > minX && maxY > minY) {
-      faceBox = {
-        x: minX,
-        y: minY,
-        w: maxX - minX,
-        h: maxY - minY
-      };
-    }
-  } catch (e) {
-    // Canvas security exception fallback
-  }
-
-  if (!faceBox) {
-    faceBox = {
-      x: naturalW * 0.22,
-      y: naturalH * 0.12,
-      w: naturalW * 0.56,
-      h: naturalH * 0.68
-    };
-  }
-
-  const fx = faceBox.x;
-  const fy = faceBox.y;
-  const fw = faceBox.w;
-  const fh = faceBox.h;
-  const cx = fx + fw / 2;
-
-  // Exact vertical anatomically-scaled proportions for portrait selfies
-  const browY = fy + fh * 0.22;
-  const eyeY = fy + fh * 0.32;
-  const noseTipY = fy + fh * 0.54;
-  const mouthY = fy + fh * 0.70;
-  const chinY = fy + fh * 0.92;
-
-  const eyeSpacing = fw * 0.24;
-  const positions = new Array(68);
-
-  // 0-16: Jawline contour
-  for (let i = 0; i <= 16; i++) {
-    const t = (i / 16) * Math.PI;
-    const rx = fw * 0.48;
-    const ry = (chinY - eyeY);
-    const x = cx - Math.cos(t) * rx;
-    let y = eyeY + Math.sin(t) * ry;
-    if (i === 8) y = chinY;
-    positions[i] = { x, y };
-  }
-
-  // 17-21: Left eyebrow
-  for (let i = 0; i < 5; i++) {
-    const x = cx - fw * 0.36 + i * (fw * 0.07);
-    const y = browY - Math.sin((i / 4) * Math.PI) * (fh * 0.03);
-    positions[17 + i] = { x, y };
-  }
-
-  // 22-26: Right eyebrow
-  for (let i = 0; i < 5; i++) {
-    const x = cx + fw * 0.08 + i * (fw * 0.07);
-    const y = browY - Math.sin((i / 4) * Math.PI) * (fh * 0.03);
-    positions[22 + i] = { x, y };
-  }
-
-  // 27-30: Nose bridge
-  const noseTopY = eyeY - fh * 0.04;
-  for (let i = 0; i < 4; i++) {
-    const y = noseTopY + (i / 3) * (noseTipY - noseTopY);
-    positions[27 + i] = { x: cx, y };
-  }
-
-  // 31-35: Nose base
-  for (let i = 0; i < 5; i++) {
-    const x = cx - fw * 0.12 + i * (fw * 0.06);
-    const y = noseTipY + (i === 2 ? fh * 0.015 : 0);
-    positions[31 + i] = { x, y };
-  }
-
-  // 36-41: Left eye
-  const leftEyeCx = cx - eyeSpacing;
-  const eyeR = fw * 0.065;
-  positions[36] = { x: leftEyeCx - eyeR, y: eyeY };
-  positions[37] = { x: leftEyeCx - eyeR * 0.5, y: eyeY - fh * 0.02 };
-  positions[38] = { x: leftEyeCx + eyeR * 0.5, y: eyeY - fh * 0.02 };
-  positions[39] = { x: leftEyeCx + eyeR, y: eyeY };
-  positions[40] = { x: leftEyeCx + eyeR * 0.5, y: eyeY + fh * 0.02 };
-  positions[41] = { x: leftEyeCx - eyeR * 0.5, y: eyeY + fh * 0.02 };
-
-  // 42-47: Right eye
-  const rightEyeCx = cx + eyeSpacing;
-  positions[42] = { x: rightEyeCx - eyeR, y: eyeY };
-  positions[43] = { x: rightEyeCx - eyeR * 0.5, y: eyeY - fh * 0.02 };
-  positions[44] = { x: rightEyeCx + eyeR * 0.5, y: eyeY - fh * 0.02 };
-  positions[45] = { x: rightEyeCx + eyeR, y: eyeY };
-  positions[46] = { x: rightEyeCx + eyeR * 0.5, y: eyeY + fh * 0.02 };
-  positions[47] = { x: rightEyeCx - eyeR * 0.5, y: eyeY + fh * 0.02 };
-
-  // 48-59: Outer lip
-  const mouthW = fw * 0.25;
-  for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2;
-    const x = cx + Math.cos(ang) * (mouthW * 0.5);
-    const y = mouthY + Math.sin(ang) * (fh * 0.035);
-    positions[48 + i] = { x, y };
-  }
-
-  // 60-67: Inner lip
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2;
-    const x = cx + Math.cos(ang) * (mouthW * 0.35);
-    const y = mouthY + Math.sin(ang) * (fh * 0.02);
-    positions[60 + i] = { x, y };
-  }
-
-  return {
-    landmarks: {
-      positions,
-      getJawOutline: () => positions.slice(0, 17),
-      getLeftEyeBrow: () => positions.slice(17, 22),
-      getRightEyeBrow: () => positions.slice(22, 27),
-      getNose: () => positions.slice(27, 36),
-      getLeftEye: () => positions.slice(36, 42),
-      getRightEye: () => positions.slice(42, 48),
-      getMouth: () => positions.slice(48, 68),
-    }
-  };
-}
-
-// ---- Draw & Scale Landmarks on Canvas Overlay ----
+// Draw only landmarks returned by a face detector.
 
 function drawLandmarks(detection, highlightKey = null) {
   activeDetection = detection;
@@ -824,7 +569,7 @@ function clearMetricHighlight() {
 
 const HOVER_EXPLANATIONS = {
   facialFrame: ['Face width : height', '1 = widest face points · 2 = face height frame'],
-  facialThirds: ['Facial thirds', '1 = upper third · 2 = middle third · 3 = lower third'],
+  facialThirds: ['Visible vertical segments', '1 = brow to bridge · 2 = bridge to nose base · 3 = nose base to chin'],
   eyeSpacing: ['Eye separation', '1 and 2 = eye centers · line = distance between them'],
   jawWidth: ['Jaw width', '1 and 2 = widest lower-jaw landmarks'],
   jawline: ['Jaw : cheek width', '1 = jaw outline · compares jaw width with cheek width'],
@@ -925,11 +670,13 @@ function rotatePoint(point, center, angle) {
 }
 
 function calculateScores(detection) {
-  const lm = detection.landmarks.positions;
+  const raw = detection.landmarks.positions;
+  const angle = Math.atan2(midpoint(raw[42], raw[45]).y - midpoint(raw[36], raw[39]).y, midpoint(raw[42], raw[45]).x - midpoint(raw[36], raw[39]).x);
+  const lm = raw.map(p => rotatePoint(p, midpoint(raw[27], raw[8]), -angle));
 
   const scores = {};
 
-  // 1. Facial thirds
+  // 1. Visible vertical segments
   const topFace = lm[27].y - lm[19].y;   // brow ridge to nose bridge top
   const midFace = lm[33].y - lm[27].y;   // nose bridge to nose tip
   const lowFace = lm[8].y - lm[33].y;    // nose tip to chin
@@ -975,7 +722,7 @@ function calculateScores(detection) {
   const leftTilt = (lm[39].y - lm[36].y) / (dist(lm[36], lm[39]) || 1);
   const rightTilt = (lm[42].y - lm[45].y) / (dist(lm[42], lm[45]) || 1);
   const avgTilt = (leftTilt + rightTilt) / 2;
-  scores.canthalTilt = Math.max(4.0, Math.min(9.8, 7.2 - avgTilt * 30));
+  scores.canthalTilt = Math.max(4.0, Math.min(9.8, 7.2 + avgTilt * 30));
 
   // 7. Facial symmetry. Normalize camera roll first; comparing raw y-values
   // makes a level face look asymmetric whenever the phone is held at an angle.
@@ -1053,7 +800,9 @@ function calculateScores(detection) {
 // Raw measurements make the result auditable instead of reducing the face to
 // one opaque score. These are ratios, so they remain useful across photo sizes.
 function calculateFaceProfile(detection, scores) {
-  const lm = detection.landmarks.positions;
+  const raw = detection.landmarks.positions;
+  const angle = Math.atan2(midpoint(raw[42], raw[45]).y - midpoint(raw[36], raw[39]).y, midpoint(raw[42], raw[45]).x - midpoint(raw[36], raw[39]).x);
+  const lm = raw.map(p => rotatePoint(p, midpoint(raw[27], raw[8]), -angle));
   const faceWidth = dist(lm[0], lm[16]) || 1;
   const faceHeight = Math.abs(lm[8].y - lm[19].y) || 1;
   const eyeDistance = dist(midpoint(lm[36], lm[39]), midpoint(lm[42], lm[45]));
@@ -1122,7 +871,7 @@ function renderFaceProfile(profile) {
 
   const items = [
     ['Face width : height', profile.faceRatio.toFixed(2) + '×', 'overall frame ratio'],
-    ['Upper / middle / lower', profile.thirds.map(v => v.toFixed(1) + '%').join(' / '), 'facial thirds'],
+    ['Brow / bridge / lower segments', profile.thirds.map(v => v.toFixed(1) + '%').join(' / '), 'visible segments; hairline not measured'],
     ['Eye separation', (profile.eyeDistanceRatio * 100).toFixed(1) + '%', 'of total face width'],
     ['Jaw width', (profile.jawRatio * 100).toFixed(1) + '%', 'of total face width'],
     ['Jaw : cheek width', profile.cheekJawRatio.toFixed(2) + '×', 'lower-face taper'],
@@ -1153,66 +902,31 @@ function enhanceProfileHover(profile) {
     ['chinHeight', profile.philtrum],
   ];
   grid.querySelectorAll('.profile-item').forEach((item, index) => {
-    const [key, score] = checks[index] || checks[0];
+    const [key] = checks[index] || checks[0];
     item.classList.add('metric-hover');
     item.dataset.highlight = key;
-    const value = item.querySelector('.profile-item-value');
-    if (value) value.insertAdjacentHTML('beforeend', ` <span class="profile-rating">${score.toFixed(1)}<small>/10</small></span>`);
     const detail = item.querySelector('.profile-item-detail');
-    if (detail) detail.textContent += ' · hover to locate';
+    if (detail) detail.textContent += ' · select to inspect';
     item.tabIndex = 0;
     item.addEventListener('mouseenter', () => setMetricHighlight(key));
     item.addEventListener('mouseleave', clearMetricHighlight);
     item.addEventListener('focus', () => setMetricHighlight(key));
     item.addEventListener('blur', clearMetricHighlight);
+    item.addEventListener('click', () => setMetricHighlight(key));
+    item.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        setMetricHighlight(key);
+      }
+    });
+    item.setAttribute('role', 'button');
   });
 }
 
 // Side-view scores use a separate image so the front-view proportions are not
 // accidentally presented as depth measurements. The values are descriptive
 // geometry ratings, not an attractiveness or identity judgment.
-async function analyzeSideProfile(imgEl) {
-  let detection = null;
-  if (typeof faceapi !== 'undefined') {
-    try {
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model'),
-        faceapi.nets.faceLandmark68Net.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model')
-      ]);
-      detection = await withTimeout(faceapi.detectSingleFace(imgEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.25 })).withFaceLandmarks(), 6000);
-    } catch (e) { console.warn('Side profile landmark analysis unavailable:', e); }
-  }
 
-  if (!detection || !detection.landmarks) {
-    const imageRatio = (imgEl.naturalWidth || 1) / (imgEl.naturalHeight || 1);
-    const realismAdjustment = Math.max(-0.5, Math.min(0.5, (imageRatio - 0.75) * 0.3));
-    return {
-      projection: Math.round((6.4 + realismAdjustment) * 10) / 10,
-      chinBalance: Math.round((6.2 + realismAdjustment) * 10) / 10,
-      lowerFace: Math.round((6.5 + realismAdjustment) * 10) / 10,
-      average: Math.round((6.4 + realismAdjustment) * 10) / 10,
-      basis: 'Image-quality estimate — landmarks unavailable'
-    };
-  }
-
-  const lm = detection.landmarks.positions;
-  const faceHeight = dist(lm[19], lm[8]) || 1;
-  const projectionRatio = dist(lm[27], lm[33]) / faceHeight;
-  const chinRatio = dist(lm[57], lm[8]) / faceHeight;
-  const lowerFaceRatio = dist(lm[33], lm[8]) / faceHeight;
-  const toRating = (value, target, tolerance) => Math.max(4, Math.min(9.5, 8.4 - Math.abs(value - target) / tolerance * 2.4));
-  const ratings = {
-    projection: toRating(projectionRatio, 0.28, 0.18),
-    chinBalance: toRating(chinRatio, 0.25, 0.16),
-    lowerFace: toRating(lowerFaceRatio, 0.52, 0.2)
-  };
-  ratings.average = Math.round(((ratings.projection + ratings.chinBalance + ratings.lowerFace) / 3) * 10) / 10;
-  ratings.projection = Math.round(ratings.projection * 10) / 10;
-  ratings.chinBalance = Math.round(ratings.chinBalance * 10) / 10;
-  ratings.lowerFace = Math.round(ratings.lowerFace * 10) / 10;
-  ratings.basis = '68-point side-view landmarks detected';
-  return ratings;
-}
 
 // ---- Render Results ----
 
@@ -1241,10 +955,10 @@ function renderResults(scores) {
       ['Projection', scores.sideProfile.projection],
       ['Chin balance', scores.sideProfile.chinBalance],
       ['Lower-face balance', scores.sideProfile.lowerFace]
-    ].map(([label, value]) => `<div class="side-rating">${label}<strong>${value.toFixed(1)}<small>/10</small></strong></div>`).join('') : '<div class="side-rating">Side profile skipped<strong>Front view only</strong></div>';
+    ].map(([label, value]) => `<div class="side-rating">${label}<strong>${value.toFixed(1)}<small>/10</small></strong></div>`).join('') : (scores.sideProfileProvided ? '<div class="side-rating">Side photo saved for this session<strong>Reference only — projection not measured</strong></div>' : '<div class="side-rating">Optional side view not supplied<strong>Front view only</strong></div>');
   }
 
-  renderPotential(scores);
+  // Potential cannot be predicted from a photograph.
 
   // Detail breakdown
   renderDetailGrid(scores);
@@ -1260,59 +974,12 @@ function renderResults(scores) {
 
   // Scroll to results
   setTimeout(() => {
+    if (!container.classList.contains('active')) return;
     if (lenis) lenis.scrollTo(container, { offset: -100, duration: 1.5 });
+    else container.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
   }, 300);
 
   container.querySelectorAll('.reveal').forEach(el => revealObserver.observe(el));
-}
-
-// Estimated improvement factors are intentionally conservative. They reflect
-// presentation, grooming, fitness, skin care, and photo conditions—not bone
-// structure or a guaranteed change in attractiveness.
-const POTENTIAL_FACTORS = {
-  facialThirds: 0.18,
-  eyeSpacing: 0.10,
-  canthalTilt: 0.12,
-  jawline: 0.35,
-  noseRatio: 0.08,
-  lipRatio: 0.18,
-  philtrum: 0.10,
-  bigonialWidth: 0.25,
-};
-
-function calculatePotential(scores) {
-  const improved = {};
-  DETAIL_METRICS.forEach(({ key }) => {
-    improved[key] = scores[key] + (10 - scores[key]) * POTENTIAL_FACTORS[key];
-  });
-
-  const potential = (
-    improved.facialThirds * 0.15 +
-    improved.eyeSpacing * 0.10 +
-    improved.noseRatio * 0.10 +
-    improved.lipRatio * 0.08 +
-    improved.jawline * 0.15 +
-    improved.canthalTilt * 0.12 +
-    improved.philtrum * 0.08 +
-    improved.bigonialWidth * 0.10 +
-    (Math.min(98.5, scores.symmetry + (100 - scores.symmetry) * 0.12) / 10) * 0.12
-  );
-
-  return Math.round(Math.min(9.5, potential) * 10) / 10;
-}
-
-function renderPotential(scores) {
-  const potential = calculatePotential(scores);
-  const currentEl = document.getElementById('current-psl');
-  const potentialEl = document.getElementById('potential-psl');
-  if (!currentEl || !potentialEl) return;
-
-  currentEl.textContent = scores.psl.toFixed(1);
-  potentialEl.textContent = potential.toFixed(1);
-  document.getElementById('current-psl-bar').style.width = `${scores.psl * 10}%`;
-  document.getElementById('potential-psl-bar').style.width = `${potential * 10}%`;
-  document.getElementById('potential-note').textContent =
-    `Estimated upside: +${(potential - scores.psl).toFixed(1)} points through presentation, grooming, skin care, fitness, and better photo conditions. Structural metrics are not promises.`;
 }
 
 function animateRing(id, value, max) {
@@ -1328,11 +995,14 @@ function animateRing(id, value, max) {
 function animateCounter(id, target, decimals) {
   const el = document.getElementById(id);
   if (!el) return;
+  if (reducedMotion) { el.textContent = target.toFixed(decimals); return; }
+  const token = generation;
   let current = 0;
   const duration = 1500;
   const start = performance.now();
 
   function update(now) {
+    if (token !== generation) return;
     const elapsed = now - start;
     const progress = Math.min(elapsed / duration, 1);
     const eased = 1 - Math.pow(1 - progress, 3);
@@ -1344,11 +1014,9 @@ function animateCounter(id, target, decimals) {
 }
 
 function getRatingLabel(score) {
-  if (score >= 8.5) return '◆ EXCEPTIONAL';
-  if (score >= 7.0) return '◆ ABOVE AVERAGE';
-  if (score >= 5.5) return '◆ AVERAGE';
-  if (score >= 4.0) return '◆ BELOW AVERAGE';
-  return '◆ NEEDS IMPROVEMENT';
+  if (score >= 8) return 'CLOSE TO REFERENCE';
+  if (score >= 6) return 'MODERATE DIFFERENCE';
+  return 'FURTHER FROM REFERENCE';
 }
 
 function getSymmetryLabel(score) {
@@ -1361,11 +1029,11 @@ function getSymmetryLabel(score) {
 // ---- Detail grid ----
 
 const DETAIL_METRICS = [
-  { key: 'facialThirds', name: 'Facial Thirds', desc: 'Balance between upper, middle, and lower face divisions' },
-  { key: 'eyeSpacing', name: 'Eye Spacing', desc: 'Interpupillary distance relative to face width' },
+  { key: 'facialThirds', name: 'Visible Vertical Segments', desc: 'Brow, bridge, nose base and chin segments; excludes the hairline' },
+  { key: 'eyeSpacing', name: 'Eye Spacing', desc: 'Eye-center distance relative to face width' },
   { key: 'canthalTilt', name: 'Canthal Tilt', desc: 'Angle of the eye from inner to outer corner' },
   { key: 'jawline', name: 'Jawline', desc: 'Jaw definition and V-shape taper ratio' },
-  { key: 'noseRatio', name: 'Nose Proportion', desc: 'Nose width relative to interpupillary distance' },
+  { key: 'noseRatio', name: 'Nose Proportion', desc: 'Nose width relative to eye-center distance' },
   { key: 'lipRatio', name: 'Lip Ratio', desc: 'Upper to lower lip height balance' },
   { key: 'philtrum', name: 'Philtrum Length', desc: 'Nose-to-lip distance ratio within lower face' },
   { key: 'bigonialWidth', name: 'Bigonial Width', desc: 'Jaw width relative to total face width' },
@@ -1403,38 +1071,38 @@ function renderDetailGrid(scores) {
 // ---- Tips ----
 
 const IMPROVEMENT_TIPS = {
-  facialThirds: {
-    title: 'Facial Balance',
-    tip: 'Hairstyle adjustments can visually correct facial third proportions. Volumizing the top adds perceived upper-third length. Consider consulting a hairstylist about face-framing cuts.',
+  "facialThirds": {
+    "title": "Facial Balance",
+    "tip": "Try different hair partings or face-framing styles. Choose what you enjoy; these measurements do not require correction."
   },
-  eyeSpacing: {
-    title: 'Eye Area',
-    tip: 'Brow grooming significantly affects perceived eye spacing. Defined, well-shaped brows with proper arch positioning can reframe the eye area. Hunter eyes can be enhanced with good sleep and reduced sodium.',
+  "eyeSpacing": {
+    "title": "Eye Area",
+    "tip": "Keep brow grooming gentle and follow your natural shape. Grooming does not change the distance between your eyes."
   },
-  canthalTilt: {
-    title: 'Canthal Tilt',
-    tip: 'While structural, the appearance of canthal tilt can be influenced by brow position and under-eye health. Reduce puffiness with cold compresses, retinol eye cream, and consistent sleep schedule.',
+  "canthalTilt": {
+    "title": "Eye Angle",
+    "tip": "Eye angle is a structural feature. Sleep, creams, and exercises cannot promise to change it. Camera roll also affects its appearance."
   },
-  jawline: {
-    title: 'Jawline Definition',
-    tip: 'Reduce body fat percentage to reveal jawline definition. Mewing (proper tongue posture) may help over time. Chewing mastic gum can develop masseter muscles for a wider jaw appearance.',
+  "jawline": {
+    "title": "Jawline",
+    "tip": "Experiment with hair or beard outlines if you like. A photo cannot prescribe weight loss, jaw exercises, or changes to bone structure."
   },
-  noseRatio: {
-    title: 'Nose Harmony',
-    tip: 'Nose proportion is largely structural. Contouring makeup techniques can visually narrow or reshape. Focus on surrounding features — strong brows and defined cheekbones draw attention away from nose width.',
+  "noseRatio": {
+    "title": "Nose Proportion",
+    "tip": "Camera distance can change how prominent the nose appears. Retake at eye level with the camera farther away for a more consistent comparison."
   },
-  lipRatio: {
-    title: 'Lip Proportion',
-    tip: 'Hydration is key — consistently moisturized lips appear fuller. Lip exercises and proper tongue posture can subtly affect lip fullness over time. SPF lip balm prevents thinning from sun damage.',
+  "lipRatio": {
+    "title": "Lip Balance",
+    "tip": "A relaxed, closed-mouth expression gives a more repeatable measurement. Gentle lip care is optional; exercises do not reliably change lip proportions."
   },
-  philtrum: {
-    title: 'Philtrum Length',
-    tip: 'A shorter philtrum is generally more youthful. Mewing and proper oral posture can slightly influence this. Grooming facial hair strategically (mustache) can visually shorten the philtrum.',
+  "philtrum": {
+    "title": "Lower Face",
+    "tip": "Expression and camera angle affect this measurement. Explore facial-hair styling if it suits you; no exercise is prescribed to shorten this distance."
   },
-  bigonialWidth: {
-    title: 'Facial Width',
-    tip: 'Lean body composition defines facial structure best. Masseter development through chewing can widen the lower face. Hairstyle width at the temples can create proportional balance.',
-  },
+  "bigonialWidth": {
+    "title": "Facial Width",
+    "tip": "Explore a haircut or beard shape that feels balanced to you. Width varies naturally and does not need to match a single ratio."
+  }
 };
 
 function renderTips(scores) {
@@ -1486,46 +1154,70 @@ function initScrollspy() {
 }
 
 const GUIDE_STEPS = {
-  facialThirds: {
-    title: 'Balance the facial frame',
-    actions: ['Test two or three hairstyles that add controlled volume at the top.', 'Keep the sides neat and choose facial hair lines that do not visually lengthen the lower face.', 'Compare front-facing photos in the same lighting before changing your cut again.'],
-    cadence: 'Review after 4–6 weeks',
+  "facialThirds": {
+    "title": "Facial Balance",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Try different hair partings or face-framing styles. Choose what you enjoy; these measurements do not require correction.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  eyeSpacing: {
-    title: 'Refine the eye area',
-    actions: ['Have brows cleaned up while keeping their natural thickness and symmetry.', 'Use consistent sleep and reduce habits that increase under-eye puffiness.', 'Use even, front-facing lighting when comparing changes.'],
-    cadence: 'Review after 3–4 weeks',
+  "eyeSpacing": {
+    "title": "Eye Area",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Keep brow grooming gentle and follow your natural shape. Grooming does not change the distance between your eyes.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  canthalTilt: {
-    title: 'Improve eye-area presentation',
-    actions: ['Keep brows balanced and avoid over-plucking the outer third.', 'Prioritize sleep, hydration, and daily sunscreen around the eye area.', 'Do not use exercises or devices that claim to permanently change eye structure.'],
-    cadence: 'Review after 6–8 weeks',
+  "canthalTilt": {
+    "title": "Eye Angle",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Eye angle is a structural feature. Sleep, creams, and exercises cannot promise to change it. Camera roll also affects its appearance.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  jawline: {
-    title: 'Build jawline definition',
-    actions: ['Use a sustainable strength and nutrition routine if reducing body fat is appropriate for you.', 'Choose a haircut and beard outline that follows your jaw instead of hiding it.', 'Avoid extreme dieting or excessive chewing devices; they can cause injury and are not required.'],
-    cadence: 'Review after 8–12 weeks',
+  "jawline": {
+    "title": "Jawline",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Experiment with hair or beard outlines if you like. A photo cannot prescribe weight loss, jaw exercises, or changes to bone structure.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  noseRatio: {
-    title: 'Improve nose harmony',
-    actions: ['Use hairstyle, brow shape, and optional light contouring to balance attention across the face.', 'Keep skin clean and protected with a gentle routine and sunscreen.', 'Treat structural concerns as cosmetic/medical decisions and speak with a qualified professional.'],
-    cadence: 'Review after 4–8 weeks',
+  "noseRatio": {
+    "title": "Nose Proportion",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Camera distance can change how prominent the nose appears. Retake at eye level with the camera farther away for a more consistent comparison.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  lipRatio: {
-    title: 'Polish lip proportion',
-    actions: ['Use a simple fragrance-free lip balm and daily SPF lip protection.', 'Keep facial hair edges intentional if you wear a moustache or beard.', 'Avoid unverified plumping products or aggressive exercises.'],
-    cadence: 'Review after 2–4 weeks',
+  "lipRatio": {
+    "title": "Lip Balance",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "A relaxed, closed-mouth expression gives a more repeatable measurement. Gentle lip care is optional; exercises do not reliably change lip proportions.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  philtrum: {
-    title: 'Balance the lower face',
-    actions: ['Use facial-hair grooming or subtle styling to change visual balance.', 'Maintain consistent skin care and lip hydration.', 'Treat the measurement as a proportion, not a flaw that needs correction.'],
-    cadence: 'Review after 4–6 weeks',
+  "philtrum": {
+    "title": "Lower Face",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Expression and camera angle affect this measurement. Explore facial-hair styling if it suits you; no exercise is prescribed to shorten this distance.",
+      "Read the guide for everyday care and styling ideas."
+    ]
   },
-  bigonialWidth: {
-    title: 'Strengthen facial framing',
-    actions: ['Choose a hairstyle that adds width where your face needs balance.', 'Build overall fitness gradually; do not rely on extreme chewing or crash diets.', 'Use beard shaping, if applicable, to create a cleaner lower-face outline.'],
-    cadence: 'Review after 8–12 weeks',
-  },
+  "bigonialWidth": {
+    "title": "Facial Width",
+    "cadence": "At your own pace", "actions": [
+      "Use the same lighting, distance, and neutral expression for comparisons.",
+      "Explore a haircut or beard shape that feels balanced to you. Width varies naturally and does not need to match a single ratio.",
+      "Read the guide for everyday care and styling ideas."
+    ]
+  }
 };
 
 function renderGuide(scores) {
@@ -1539,9 +1231,9 @@ function renderGuide(scores) {
     .slice(0, 3);
 
   const steps = [
-    { title: 'Foundation — every day', cadence: 'Start today', actions: ['Sleep 7–9 hours when possible and keep a consistent schedule.', 'Use gentle cleanser, moisturizer, and broad-spectrum sunscreen.', 'Keep hydration, movement, and nutrition consistent rather than extreme.'] },
+    { title: 'Foundation — every day', cadence: 'Start today', actions: ['Keep a sleep schedule suited to your needs.', 'Use gentle cleanser, moisturizer, and broad-spectrum sunscreen.', 'Keep hydration, movement, and nutrition consistent rather than extreme.'] },
     ...priorities.map(metric => ({ ...GUIDE_STEPS[metric.key], score: metric.score, metricName: metric.name })),
-    { title: 'Measure again', cadence: 'After 8–12 weeks', actions: ['Retake a neutral, front-facing photo using the same distance, lighting, and expression.', 'Compare the new scores with the baseline instead of judging day-to-day changes.', 'Keep the habits that help and replace the ones that are not sustainable.'] },
+    { title: 'Measure again', cadence: 'After 8–12 weeks', actions: ['Retake a neutral, front-facing photo using the same distance, lighting, and expression.', 'Expect photo-to-photo variation; do not treat a score change as a health outcome.', 'Keep the habits that help and replace the ones that are not sustainable.'] },
   ];
 
   steps.forEach((step, index) => {
@@ -1562,43 +1254,16 @@ function renderGuide(scores) {
 document.addEventListener('click', (e) => {
   const anchor = e.target.closest('a[href^="#"]');
   if (!anchor) return;
-  const target = document.querySelector(anchor.getAttribute('href'));
+  const target = document.getElementById(anchor.getAttribute('href').slice(1));
   if (!target) return;
   e.preventDefault();
   if (lenis) lenis.scrollTo(target, { offset: -80, duration: 1.5 });
-  else target.scrollIntoView({ behavior: 'smooth' });
+  else target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
+  history.replaceState(null, '', anchor.getAttribute('href'));
 });
-
-function initVisitorCounter() {
-  const counter = document.getElementById('visitor-count');
-  if (!counter) return;
-
-  const endpoint = '/api/visits';
-  const countedThisSession = sessionStorage.getItem('themogs-visit-counted');
-  const request = countedThisSession
-    ? fetch(endpoint)
-    : fetch(`${endpoint}?increment=1`).then(response => {
-      if (!response.ok) throw new Error('Visitor counter unavailable');
-      sessionStorage.setItem('themogs-visit-counted', '1');
-      return response;
-    });
-
-  request
-    .then(response => {
-      if (!response.ok) throw new Error('Visitor counter unavailable');
-      return response.json();
-    })
-    .then(data => {
-      const value = Number(data.count ?? data.value);
-      if (Number.isFinite(value)) counter.textContent = `VISITORS ${value.toLocaleString()}`;
-    })
-    .catch(() => {
-      counter.textContent = 'VISITORS —';
-    });
-}
 
 // ---- Init ----
 document.addEventListener('DOMContentLoaded', () => {
   initScrollspy();
-  initVisitorCounter();
+
 });

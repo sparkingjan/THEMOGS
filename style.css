@@ -1208,7 +1208,7 @@ footer .wrap {
   .guide-nav ul { flex-direction: row; flex-wrap: wrap; gap: 12px 18px; }
   .guide-nav a { border-left: none; border-bottom: 1px solid var(--line); padding: 6px 0; }
   .guide-cols { grid-template-columns: 1fr; }
-  .nav-links { display: none; }
+  .nav-links { display: flex; gap: 20px; }
   section::before { display: none; }
 }
 
@@ -1225,3 +1225,67 @@ footer .wrap {
   .reveal { opacity: 1; transform: none; transition: none; }
   .pulse-ring { animation: none; }
 }
+
+/* Monochrome interface refinement */
+:root { --grey: #aaa9a4; --grey-dim: #858580; }
+body { background: #0a0a0b; }
+.nav { background: rgba(10,10,11,.92); backdrop-filter: blur(18px); }
+.hero { background: radial-gradient(ellipse at 75% 35%, #202023 0%, transparent 55%); }
+.hero h1 { font-size: clamp(48px, 6.6vw, 88px); line-height: 1.03; letter-spacing: -.065em; }
+.hero h1 em { color: #aaa9a4; }
+.hero .lede { max-width: 48ch; line-height: 1.8; }
+.hero-art { background: radial-gradient(circle, rgba(255,255,255,.035), transparent 70%); }
+.hero-facts { display:flex; flex-wrap:wrap; gap:14px 22px; margin-top:32px; color:var(--grey); font:9px/1.5 var(--mono); letter-spacing:.08em; }
+.analysis-steps { display:grid; grid-template-columns:repeat(3,1fr); border:1px solid var(--line); margin-bottom:22px; background:var(--panel); }
+.analysis-steps span { padding:18px 22px; font:11px/1.6 var(--mono); color:var(--grey); }
+.analysis-steps span + span { border-left:1px solid var(--line); }
+.analysis-steps b { color:var(--white); margin-right:12px; }
+.analysis-status { min-height:48px; padding:12px 16px; margin:0 0 20px; border-left:2px solid var(--grey); background:rgba(255,255,255,.025); color:var(--white-dim); font:12px/1.7 var(--mono); overflow-wrap:anywhere; }
+.analysis-status.is-error { border-color:#e7b9ab; color:#f0c4b9; }
+.upload-zone { min-height:330px; display:flex; flex-direction:column; justify-content:center; background:linear-gradient(145deg,#19191b,#111113); }
+.upload-zone:hover { box-shadow:0 0 45px rgba(255,255,255,.035); }
+.empty-state { background:radial-gradient(ellipse at center, #171719, #0e0e10); }
+.analysis-layout > *, .profile-inspect-layout > *, .hero .wrap > * { min-width:0; }
+.side-profile-card.active { flex-direction:column; align-items:stretch; }
+.side-profile-actions { justify-content:flex-start; }
+.side-profile-card.has-image .side-profile-actions { display:flex; }
+.side-preview { color:var(--white-dim); }
+.side-rating { overflow-wrap:anywhere; }
+.score-card { background:linear-gradient(160deg,#19191c,#111113); }
+.score-card:hover, .detail-card:hover { border-color:var(--line-strong); }
+#results-container { scroll-margin-top:100px; }
+.profile-hover-card { background:linear-gradient(145deg,#1b1b1d,#111113); }
+.guide-card { overflow-wrap:anywhere; }
+.guide-section .guide-card { padding:24px; background:var(--panel); border:1px solid var(--line); }
+.guide-section .callout a { text-decoration:underline; text-underline-offset:4px; }
+.guide-nav a { line-height:1.7; }
+.loading-overlay { gap:20px; padding:24px; text-align:center; }
+.loading-hint { color:var(--grey); font:12px/1.6 var(--mono); max-width:40ch; }
+:focus-visible { outline:2px solid var(--white); outline-offset:5px; }
+.skip-link { position:fixed; top:10px; left:10px; z-index:9999; padding:12px 20px; color:#000; background:#fff; transform:translateY(-150%); }
+.skip-link:focus { transform:none; }
+@media(max-width:600px) {
+ .hero { padding-top:110px; }
+ .hero h1 { font-size:clamp(44px,12vw,66px); }
+ .hero-art { width:100%; max-width:280px; }
+ .analysis-steps { grid-template-columns:1fr; }
+ .analysis-steps span { padding:12px 16px; }
+ .analysis-steps span + span { border-left:0; border-top:1px solid var(--line); }
+ .section-head { flex-direction:column; align-items:flex-start; gap:12px; }
+ .section-head .desc { text-align:left; }
+ .upload-zone { padding:32px 18px; }
+ .profile-grid { grid-template-columns:1fr; }
+ .nav .wrap { gap:12px; }
+ .nav-links { gap:16px; }
+ .nav-links a { font-size:10px; }
+ .logo { font-size:20px; }
+ .guide-layout { gap:28px; padding-top:32px; }
+ .guide-section .guide-card { padding:20px; }
+ .profile-rating-summary { min-width:0; }
+}
+@media(prefers-reduced-motion:reduce) {
+ html { scroll-behavior:auto; }
+ *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
+}
+
+.guide-section { padding-top: 0; }

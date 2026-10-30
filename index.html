@@ -4,19 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>THEMOGS — Face Analysis & Looksmaxxing</title>
-<meta name="description" content="Precision face analysis tool. Get your PSL rating, facial symmetry score, and detailed breakdown of facial proportions.">
+<meta name="description" content="Explore facial proportions and symmetry with on-device landmark detection and a practical grooming guide.">
 <link rel="stylesheet" href="style.css">
-<script>
-  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
-</script>
-<script defer src="/_vercel/insights/script.js"></script>
+
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 
 <!-- Loading overlay -->
-<div class="loading-overlay" id="loading-overlay">
+<div class="loading-overlay" id="loading-overlay" role="status" aria-live="polite">
   <div class="loading-spinner"></div>
-  <div class="loading-text">Analyzing facial landmarks…</div>
+  <div class="loading-text">Analyzing facial landmarks…</div><p class="loading-hint">First use downloads the model. This can take a moment.</p><button class="upload-btn" type="button" onclick="resetUpload()">Cancel analysis</button>
 </div>
 
 <!-- Navigation -->
@@ -24,13 +22,14 @@
   <div class="wrap">
     <a href="index.html" class="logo">THEMOGS <span>V.02</span></a>
     <div class="nav-links">
-      <a href="index.html" class="active">Analysis</a>
+      <a href="index.html" class="active" aria-current="page">Analysis</a>
       <a href="guide.html">Guide</a>
     </div>
   </div>
 </nav>
 
 <!-- Hero -->
+<main id="main-content">
 <header class="hero">
   <div class="deco-line-container">
     <div class="deco-line horizontal" style="top:30%"></div>
@@ -43,12 +42,12 @@
   <div class="wrap">
     <div class="hero-copy">
       <div class="eyebrow">Facial analysis system</div>
-      <h1>Know your<br><em>exact metrics.</em><br>Optimize everything.</h1>
-      <p class="lede">Upload a front-facing photo and get a precision breakdown of your facial proportions — PSL rating, symmetry score, and every measurement that matters.</p>
+      <h1>A new angle.<br><em>On you.</em></h1>
+      <p class="lede">Explore your facial proportions with on-device landmark detection. A clearer picture of symmetry, spacing, and balance — with practical guidance for your everyday routine.</p>
       <div class="hero-cta">
         <a href="#analysis" class="btn btn-primary"><span>Start analysis</span></a>
         <a href="guide.html" class="btn btn-ghost"><span>Read the guide</span></a>
-      </div>
+      </div><div class="hero-facts"><span>01 / LOCAL PROCESSING</span><span>02 / NO PHOTO UPLOAD</span><span>03 / NO ACCOUNT</span></div>
     </div>
     <div class="hero-art corner-frame">
       <svg viewBox="0 0 400 400" fill="none">
@@ -116,7 +115,7 @@
       </svg>
     </div>
   </div>
-  <div class="hero-visitor-count" id="visitor-count" aria-live="polite">VISITORS —</div>
+
 </header>
 
 <!-- Analysis Section -->
@@ -124,9 +123,11 @@
   <div class="wrap">
     <div class="section-head reveal">
       <h2>Face Analysis</h2>
-      <div class="desc">Upload a front-facing photo · AI detects 68 facial landmarks · Proportions scored against ideal ratios</div>
+      <div class="desc">Upload a front-facing photo · MediaPipe · 478 detected landmarks · On-device analysis</div>
     </div>
 
+<div class="analysis-steps"><span><b>01</b> Choose a photo</span><span><b>02</b> Explore your measurements</span><span><b>03</b> Build your routine</span></div>
+<p id="analysis-status" class="analysis-status" role="status" aria-live="polite">Choose a clear, front-facing photo to begin.</p>
     <div class="analysis-layout">
       <!-- Left: Upload -->
       <div class="analysis-upload-col">
@@ -135,7 +136,7 @@
             <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           </div>
           <h3>Upload your photo</h3>
-          <p>Drag & drop or click to select · Front-facing, good lighting</p>
+          <p>JPG, PNG or WebP · Up to 15 MB<br>One face, neutral expression, even lighting</p>
           <div class="upload-actions">
             <button class="upload-btn btn-primary-pick" id="btn-upload" type="button" onclick="triggerFileInput(event)">
               <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -146,13 +147,13 @@
               Use webcam
             </button>
           </div>
-          <input type="file" id="file-input" accept="image/*" style="display:none">
+          <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" style="display:none">
         </div>
 
         <!-- Preview -->
         <div class="preview-container corner-frame" id="preview-container">
           <div class="preview-stage">
-            <img id="preview-img" src="" alt="Face preview">
+            <img id="preview-img" alt="Face preview">
             <canvas id="analysis-canvas"></canvas>
           </div>
           <div class="preview-actions">
@@ -166,7 +167,7 @@
         <!-- Camera view -->
         <div class="preview-container corner-frame" id="camera-container">
           <div class="preview-stage">
-            <video id="camera-video" autoplay playsinline></video>
+            <video id="camera-video" autoplay playsinline muted></video>
           </div>
           <div class="preview-actions">
             <button class="upload-btn btn-primary-pick" onclick="capturePhoto()">
@@ -191,18 +192,18 @@
               <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 14c1.5-2 3.5-3 5-3 2.5 0 3.5 2 5 4"/><circle cx="9" cy="9" r="1.5"/></svg>
             </div>
             <div>
-              <h3>Now add a side profile</h3>
-              <p>Use a neutral left or right side view so the profile ratings include projection and chin balance.</p>
+              <h3>Your front photo is ready</h3>
+              <p>Analyze now, or add an optional side photo as a visual reference. Side-view projection is not scored.</p>
             </div>
           </div>
           <div class="side-profile-actions">
             <button class="upload-btn btn-primary-pick" type="button" onclick="triggerSideFileInput(event)">Upload side profile</button>
-            <button class="upload-btn side-skip-btn" type="button" onclick="skipSideProfile(event)">Skip for now</button>
+            <button class="upload-btn side-skip-btn" type="button" onclick="skipSideProfile(event)">Analyze front view</button>
           </div>
-          <input type="file" id="side-file-input" accept="image/*" style="display:none">
+          <input type="file" id="side-file-input" accept="image/jpeg,image/png,image/webp" style="display:none">
           <div class="side-preview" id="side-preview">
             <img id="side-preview-img" alt="Side profile preview">
-            <span>Side profile ready — calculating ratings…</span>
+            <span>Side photo ready — reference only</span>
           </div>
         </div>
         <div class="empty-state corner-frame" id="empty-state">
@@ -226,7 +227,7 @@
       <!-- Main scores -->
       <div class="section-head">
         <h2>Analysis Results</h2>
-        <div class="desc">Scored from 68-point facial landmark detection · Based on golden ratio proportions</div>
+        <div class="desc">MediaPipe 478-point face mesh · 68 measurement anchors · Lighting, pose, and lens affect results</div>
       </div>
 
       <div class="score-main">
@@ -240,7 +241,7 @@
             <div class="score-value"><span id="val-psl">—</span><span class="unit">/10</span></div>
           </div>
           <div class="score-label">PSL Rating</div>
-          <div class="score-sublabel">Proportional symmetry level</div>
+          <div class="score-sublabel">Experimental proportion score</div>
           <div class="rating-badge" id="badge-psl">—</div>
         </div>
 
@@ -275,40 +276,20 @@
 
       <div class="profile-rating-summary corner-frame" id="profile-rating-summary">
         <div>
-          <div class="score-label">Side Profile Ratings</div>
-          <div class="score-sublabel">Projection and lower-face balance from the side view</div>
+          <div class="score-label">Side Profile Reference</div>
+          <div class="score-sublabel">Optional second view · Not used in scores</div>
         </div>
         <div class="side-rating-list" id="side-rating-list"></div>
       </div>
 
-      <!-- Current vs estimated potential -->
-      <div class="potential-panel corner-frame">
-        <div class="section-head">
-          <h2>Current vs Potential</h2>
-          <div class="desc">A practical estimate based on measurable, improvable factors</div>
-        </div>
-        <div class="potential-grid">
-          <div class="potential-score">
-            <span class="potential-kicker">CURRENT PSL</span>
-            <strong id="current-psl">—</strong><span>/10</span>
-            <div class="potential-bar"><i id="current-psl-bar"></i></div>
-          </div>
-          <div class="potential-arrow">→</div>
-          <div class="potential-score potential-score-highlight">
-            <span class="potential-kicker">EST. POTENTIAL</span>
-            <strong id="potential-psl">—</strong><span>/10</span>
-            <div class="potential-bar"><i id="potential-psl-bar"></i></div>
-          </div>
-        </div>
-        <p class="potential-note" id="potential-note">Potential is an estimate, not a guarantee. Bone structure cannot be changed through grooming or lifestyle habits.</p>
-      </div>
+<div class="measurement-note">These scores compare photo geometry with fixed reference ratios. They are not validated attractiveness ratings, a diagnosis, or predictions of your potential. The 68-point model does not locate the hairline, so full facial thirds cannot be measured.</div>
 
       <div class="line-h" style="margin:40px 0"></div>
 
       <!-- Detail Breakdown -->
       <div class="section-head">
         <h2>Detailed Breakdown</h2>
-        <div class="desc">Each metric scored 0–10 against ideal facial proportions</div>
+        <div class="desc">Each metric compared with a fixed reference · Natural variation is expected</div>
       </div>
 
       <div class="detail-grid" id="detail-grid">
@@ -327,12 +308,12 @@
             <!-- Populated by JS -->
           </div>
           <aside class="profile-hover-card" id="profile-hover-card" aria-live="polite">
-            <div class="hover-card-kicker">HOVER INSPECTOR</div>
+            <div class="hover-card-kicker">MEASUREMENT INSPECTOR</div>
             <div class="hover-card-stage">
               <img id="hover-card-img" alt="Highlighted facial measurement preview">
               <canvas id="hover-card-canvas"></canvas>
             </div>
-            <div class="hover-card-title" id="hover-card-title">Hover a check</div>
+            <div class="hover-card-title" id="hover-card-title">Select a measurement</div>
             <div class="hover-card-copy" id="hover-card-copy">The highlighted area and its measurement explanation will appear here.</div>
             <div class="hover-card-legend" id="hover-card-legend"></div>
           </aside>
@@ -344,8 +325,8 @@
 
       <!-- Quick Tips -->
       <div class="section-head">
-        <h2>Improvement Areas</h2>
-        <div class="desc">Based on your analysis · Actionable focus points</div>
+        <h2>Presentation Ideas</h2>
+        <div class="desc">Optional styling ideas related to your measurements</div>
       </div>
 
       <div class="tips-grid" id="tips-grid">
@@ -356,8 +337,8 @@
 
       <!-- Complete improvement guide -->
       <div class="section-head">
-        <h2>Your Potential Plan</h2>
-        <div class="desc">A prioritized guide generated from your three biggest opportunities</div>
+        <h2>Your Everyday Plan</h2>
+        <div class="desc">Simple next steps · No promised changes to bone structure</div>
       </div>
       <div class="guide-grid" id="guide-grid">
         <!-- Populated by JS -->
@@ -369,24 +350,17 @@
 </section>
 
 <!-- Footer -->
+</main>
 <footer>
   <div class="wrap">
     <span>THEMOGS — Precision aesthetics</span>
-    <span>Analysis runs locally · No data stored on servers</span>
+    <span>Photos stay in your browser · Model files served by this site</span>
   </div>
 </footer>
 
-<!-- Free InsightFace RetinaFace detector + face-api.js landmark refiner -->
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
 <!-- Smooth scrolling is optional; script.js safely falls back if this CDN is unavailable. -->
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.14/dist/lenis.min.js" crossorigin="anonymous"></script>
 <script src="script.js"></script>
-<!-- Vercel Speed Insights -->
-<script type="module">
-  import { injectSpeedInsights } from 'https://cdn.jsdelivr.net/npm/@vercel/speed-insights@2.0.0/dist/index.mjs';
-  injectSpeedInsights();
-</script>
+
 </body>
 </html>
